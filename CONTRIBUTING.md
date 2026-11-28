@@ -38,7 +38,7 @@ Bug fixes, documentation improvements, and focused usability changes are welcome
 - how it stays lightweight in a status-line refresh; and
 - the configuration, tests, and README updates it needs.
 
-Segments must handle missing input gracefully. Database access must remain read-only and avoid blocking the status line. See `AGENTS.md` for the project architecture and engineering constraints.
+Segments must handle missing input gracefully. Database access must remain read-only and avoid blocking the status line. See the [architecture overview](docs/architecture.md) for the data flow, the [segment guide](docs/adding-a-segment.md) for implementation steps, and [AGENTS.md](AGENTS.md) for always-relevant engineering constraints.
 
 ## Pull-request workflow
 
