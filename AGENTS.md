@@ -1,23 +1,12 @@
 # Agent Guidelines for `copilot-powerline`
 
-Welcome! This document provides architecture overviews, design constraints, and development guidelines for AI coding agents and contributors collaborating on `copilot-powerline`.
+Welcome! This document provides engineering constraints and navigation pointers for AI coding agents and contributors collaborating on `copilot-powerline`.
 
 ---
 
 ## 1. Project Overview
 
-`copilot-powerline` is a fast, modular, and customizable status line tool for GitHub Copilot CLI written in Rust.
-
-### Data Flow
-1. **Stdin Input**: GitHub Copilot CLI passes a JSON payload via standard input on statusline refreshes (containing `context_window`, `ai_used`, `session_id`, `model`, etc.). Copilot CLI spawns the command in the session's current working directory (following `/cwd` and session switches), so PR/git lookups use the process's own cwd. The payload's `cwd` and `workspace.current_dir` (1.0.90+) carry the same value and are not parsed.
-2. **Configuration**: The tool loads `~/.copilot/powerline.toml` (or a path provided via `--config`), falling back to built-in defaults.
-3. **Database Query**: Queries the local SQLite database (`~/.copilot/session-store.db`) to calculate month-to-date spend across previous sessions. The query scans the whole usage table, so it only runs when `month_cost` is visible, and its result is cached per session for 60 s (`src/month_spend.rs`).
-4. **Background Lookups (optional)**: Segments that need external commands (`gh` or `git`) never block a Refresh. The hot path reads a disk cache and, when it is stale or missing, spawns a throttled, detached background worker: `pr` queries `gh pr view` and `gh api graphql` for the PR reference and unresolved threads (`--fetch-pr-cache`, `src/github.rs`), `cycle_cost` queries `gh api /copilot_internal/user` for Cycle Spend (`--fetch-cycle-usage`, `src/cycle_usage.rs`), and `branch_size` runs `git` to measure Branch Size (`--fetch-branch-size`, `src/branch_size.rs`).
-5. **Cross-refresh State**: Every refresh is a fresh process, so anything compared across refreshes lives in small private files under the user cache dir (`src/state.rs`): the `--toggle` display mode override, per-session snapshots used to flag spend spikes, the cache hit trend and idle time (for the long-break reminder), and the cached month-to-date total of other sessions. Note that the payload's `current_usage` mirrors session totals, so per-step values must be derived from these snapshots.
-6. **Payload Log (optional)**: When `COPILOT_POWERLINE_LOG` names a file, appends one line per refresh (time, hashed session id, totals, idle time) to diagnose stale displays (`src/payload_log.rs`). Never log paths or prompt content.
-7. **Segment Assembly**: Picks `segments` or `compact_segments` based on the display mode, then formats each through the segment dispatch `match` in [src/main.rs](src/main.rs).
-8. **Rendering**: The `renderer` applies the configured style (`minimal`, `powerline`, `capsule`, `plain`) and theme ANSI colors.
-9. **Stdout Output**: Emits the single-line formatted status line to standard output.
+When changing the status-line refresh pipeline, read the [architecture overview](docs/architecture.md).
 
 ---
 
@@ -53,25 +42,13 @@ List the tree for the layout; one file per segment lives in `src/segments/`. Not
    - Never write to or lock the Copilot database.
    - Always set a short timeout (`busy_timeout(500ms)`) to prevent blocking the status line if Copilot is writing to SQLite.
 5. **No Machine-Specific Paths**: [scripts/check-machine-paths](scripts/check-machine-paths) enforces portable paths in tracked files.
+6. **Safe Payload Logging**: Never log paths or prompt content in payload logs (`COPILOT_POWERLINE_LOG`, `src/payload_log.rs`).
 
 ---
 
 ## 4. How to Add a New Segment
 
-When adding a new segment (e.g., `git`, `model`, `duration`):
-
-1. **Create Segment Logic**:
-   - Add `src/segments/<segment_name>.rs` with:
-     - Pure formatting/calculation functions.
-     - A `render_<segment_name>_segment(...) -> Option<String>` function.
-     - Comprehensive unit tests covering edge cases.
-2. **Update Module Exports**:
-   - Register the module in `src/segments/mod.rs`.
-3. **Add Segment Configuration**:
-   - In `src/config.rs`, add the segment's configuration struct and include it in `Config`.
-   - Add sensible defaults so existing user configs continue working without schema errors.
-4. **Wire into Renderer**:
-   - In `src/main.rs`, match the segment name in the rendering loop and append the formatted string to `rendered_segments`.
+For implementation steps when adding a segment, see the [segment guide](docs/adding-a-segment.md).
 
 ---
 
