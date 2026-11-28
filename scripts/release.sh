@@ -115,7 +115,7 @@ prepare() {
     echo "cargo build --quiet"
     echo "cargo fmt --all --check"
     echo "cargo clippy --all-targets -- -D warnings"
-    echo "cargo test"
+    echo "cargo test --quiet"
     echo "cargo build --release"
     echo "dist plan >/dev/null"
     echo "git add Cargo.toml Cargo.lock"
@@ -139,7 +139,7 @@ EOF
 
   cargo fmt --all --check
   cargo clippy --all-targets -- -D warnings
-  cargo test
+  cargo test --quiet
   cargo build --release
   dist plan >/dev/null
 
