@@ -103,7 +103,7 @@ fn main() {
 
     if let Some(cache_path) = cli.fetch_pr_cache {
         let repo_dir = cli.repo_dir.unwrap_or_else(|| PathBuf::from("."));
-        github::fetch_and_write_pr_cache(&repo_dir, &cache_path, cli.fetch_unresolved);
+        github::fetch_and_write_pr_cache(&repo_dir, &cache_path, cli.show_unresolved);
         return;
     }
 

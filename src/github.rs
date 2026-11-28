@@ -194,7 +194,7 @@ fn pr_coordinates(url: &str) -> Option<(&str, &str, u64)> {
 /// This blocks on a network call, so it must only ever run in the detached
 /// background worker process spawned by `spawn_background_fetch`, never on
 /// the status-line's hot path.
-pub fn fetch_and_write_pr_cache(repo_dir: &Path, cache_path: &Path, fetch_unresolved: bool) {
+pub fn fetch_and_write_pr_cache(repo_dir: &Path, cache_path: &Path, show_unresolved: bool) {
     let now = current_timestamp();
     let deadline = Deadline::start();
 
@@ -215,7 +215,7 @@ pub fn fetch_and_write_pr_cache(repo_dir: &Path, cache_path: &Path, fetch_unreso
         .and_then(|out| parse_pr_view(&out.stdout));
     let pr = view.map(|view| {
         let mut pr = view.pr;
-        if view.open && fetch_unresolved {
+        if view.open && show_unresolved {
             pr.unresolved_threads =
                 fetch_unresolved_threads(repo_dir, &pr.url, deadline.remaining());
         }
@@ -256,15 +256,15 @@ fn fetch_unresolved_threads(
         .flatten()
 }
 
-fn spawn_background_fetch(repo_dir: &Path, cache_path: &Path, fetch_unresolved: bool) {
+fn spawn_background_fetch(repo_dir: &Path, cache_path: &Path, show_unresolved: bool) {
     let mut args = vec![
         OsStr::new("--fetch-pr-cache"),
         cache_path.as_os_str(),
         OsStr::new("--repo-dir"),
         repo_dir.as_os_str(),
     ];
-    if fetch_unresolved {
-        args.push(OsStr::new("--fetch-unresolved"));
+    if show_unresolved {
+        args.push(OsStr::new("--show-unresolved"));
     }
     crate::worker::spawn_detached(&args);
 }

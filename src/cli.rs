@@ -53,5 +53,5 @@ pub struct Cli {
 
     /// Internal worker flag: also count the PR's unresolved review threads
     #[arg(long, hide = true)]
-    pub fetch_unresolved: bool,
+    pub show_unresolved: bool,
 }
