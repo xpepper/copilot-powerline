@@ -4,11 +4,11 @@
 #![allow(dead_code)]
 
 use rusqlite::Connection;
-use std::fs;
+use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tempfile::TempDir;
 
 /// SQLite date arguments for `insert_usage`. A fixed past date is always in
@@ -148,8 +148,8 @@ impl Sandbox {
     }
 
     /// Waits for the detached worker a refresh spawned: done once `caches`
-    /// state files starting with `prefix` are cached and no claim lock is
-    /// held.
+    /// state files starting with `prefix` are cached and every claim lock has
+    /// a cache sibling written at or after the lock.
     pub fn wait_for_worker(&self, prefix: &str, caches: usize) {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
@@ -158,10 +158,17 @@ impl Sandbox {
                 .iter()
                 .filter(|p| p.extension().is_some_and(|e| e == "json"))
                 .count();
-            let claimed = files
+            let all_written = files
                 .iter()
-                .any(|p| p.extension().is_some_and(|e| e == "lock"));
-            if cached == caches && !claimed {
+                .filter(|p| p.extension().is_some_and(|e| e == "lock"))
+                .all(|lock| {
+                    let lock_mtime = fs::metadata(lock).and_then(|m| m.modified()).ok();
+                    let json_mtime = fs::metadata(lock.with_extension("json"))
+                        .and_then(|m| m.modified())
+                        .ok();
+                    matches!((json_mtime, lock_mtime), (Some(j), Some(l)) if j >= l)
+                });
+            if cached == caches && all_written {
                 return;
             }
             assert!(
@@ -169,6 +176,26 @@ impl Sandbox {
                 "the {prefix} worker never finished"
             );
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Backdates `.lock` and `.json` mtimes for `prefix` by 20 s so a
+    /// follow-up refresh can reclaim the throttle lock (15 s) and
+    /// `wait_for_worker` can distinguish the new cache write from the old one.
+    ///
+    /// Backdating `.json` is only for `wait_for_worker`; re-fetch tests still
+    /// set `cache_ttl_seconds = 0` to make the JSON `timestamp` stale.
+    pub fn expire_worker_locks(&self, prefix: &str) {
+        let past = SystemTime::now() - Duration::from_secs(20);
+        for path in self.state_files(prefix) {
+            if path.extension().is_some_and(|e| e == "lock" || e == "json") {
+                File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(past)
+                    .unwrap();
+            }
         }
     }
 }

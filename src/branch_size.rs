@@ -93,7 +93,7 @@ pub fn fetch_and_write_branch_size(
         timestamp: crate::github::current_timestamp(),
         size: measure(repo_dir, default_branch),
     };
-    crate::worker::finish_refresh(cache_path, &entry);
+    crate::worker::write_cache(cache_path, &entry);
 }
 
 /// The committed size since the merge base with `origin/<default>`, as a

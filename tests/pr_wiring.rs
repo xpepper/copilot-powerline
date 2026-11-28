@@ -12,7 +12,7 @@ mod common;
 
 use common::{SESSION, SESSION_SPEND, Sandbox, payload};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 
 const URL: &str = "https://github.com/org/repo/pull/50";
@@ -194,4 +194,42 @@ fn test_without_gh_no_pr_worker_starts() {
 
     assert_eq!(line, "");
     assert!(sandbox.state_files("pr_").is_empty());
+}
+
+#[test]
+fn test_throttle_holds_for_full_window_even_with_zero_ttl() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(&format!("{REVIEWS_ON}cache_ttl_seconds = 0\n"));
+    let gh = fake_gh(
+        &sandbox,
+        &pr_view("OPEN", "CHANGES_REQUESTED"),
+        Some(THREADS),
+    );
+
+    refresh(&sandbox, &gh);
+    sandbox.wait_for_worker("pr_", 1);
+
+    let lock = sandbox
+        .state_files("pr_")
+        .into_iter()
+        .find(|p| p.extension().is_some_and(|e| e == "lock"))
+        .expect("claim lock should stay on disk after the worker writes the cache");
+    let before = fs::metadata(&lock).unwrap();
+    let calls_before = gh.calls().len();
+
+    let line = refresh(&sandbox, &gh);
+
+    let after = fs::metadata(&lock).unwrap();
+    assert_eq!(line, "PR #50 · changes requested · 3 unresolved");
+    assert_eq!(after.ino(), before.ino(), "lock file was replaced");
+    assert_eq!(
+        after.modified().unwrap(),
+        before.modified().unwrap(),
+        "lock mtime changed"
+    );
+    assert_eq!(
+        gh.calls().len(),
+        calls_before,
+        "throttled refresh should not run gh again"
+    );
 }

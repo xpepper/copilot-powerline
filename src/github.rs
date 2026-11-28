@@ -1,5 +1,5 @@
 use crate::config::PrConfig;
-use crate::worker::{Deadline, Timestamped, finish_refresh, output_with_timeout};
+use crate::worker::{Deadline, Timestamped, output_with_timeout, write_cache};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -223,7 +223,7 @@ pub fn fetch_and_write_pr_cache(repo_dir: &Path, cache_path: &Path, show_unresol
     });
     let entry = PrCacheEntry { timestamp: now, pr };
 
-    finish_refresh(cache_path, &entry);
+    write_cache(cache_path, &entry);
 }
 
 /// Counts the PR's Unresolved Threads with `gh api graphql`, since
@@ -319,7 +319,7 @@ mod tests {
             }),
         };
 
-        finish_refresh(&temp_file, &entry);
+        write_cache(&temp_file, &entry);
         let loaded = read_cache::<PrCacheEntry>(&temp_file).unwrap();
         assert_eq!(loaded, entry);
 
@@ -339,7 +339,7 @@ mod tests {
             pr: None,
         };
 
-        finish_refresh(&temp_file, &entry);
+        write_cache(&temp_file, &entry);
         let loaded = read_cache::<PrCacheEntry>(&temp_file).unwrap();
         assert_eq!(loaded, entry);
 

@@ -105,12 +105,12 @@ pub fn output_with_timeout(command: &mut Command, timeout: Duration) -> Option<O
     })
 }
 
-/// Caches `entry` best-effort, then releases its refresh claim.
-pub fn finish_refresh(cache_path: &Path, entry: &impl serde::Serialize) {
+/// Writes `entry` to `cache_path` best-effort. Leaves the claim `.lock` in
+/// place so the refresh throttle holds for the full `THROTTLE_SECONDS` window.
+pub fn write_cache(cache_path: &Path, entry: &impl serde::Serialize) {
     if let Ok(json) = serde_json::to_string(entry) {
         let _ = crate::state::write_private_atomic(cache_path, json.as_bytes());
     }
-    let _ = fs::remove_file(lock_file_path(cache_path));
 }
 
 /// A worker's cache entry, which records when it was written.
@@ -188,10 +188,10 @@ pub fn try_claim_spawn(cache_path: &Path, now: u64, throttle_seconds: u64) -> bo
         return true;
     }
 
-    // A lock exists and looked stale (e.g. left behind by a crashed worker).
-    // Only the holder of a short-lived reclaim guard may delete it, and it
-    // re-checks staleness under the guard, so a lock freshly created by a
-    // concurrent claimer is never removed.
+    // A lock exists and looked stale (its throttle window expired, or a
+    // crashed worker left it behind). Only the holder of a short-lived reclaim
+    // guard may delete it, and it re-checks staleness under the guard, so a
+    // lock freshly created by a concurrent claimer is never removed.
     let guard_path = lock_path.with_extension("lock.reclaim");
     if !create_lock(&guard_path) {
         if !is_lock_fresh(&guard_path, now, throttle_seconds) {
@@ -343,7 +343,7 @@ mod tests {
             timestamp: 100,
             value: 7,
         };
-        finish_refresh(&cache_path, &entry);
+        write_cache(&cache_path, &entry);
 
         let read = read_refreshing(&cache_path, 159);
 
@@ -358,7 +358,7 @@ mod tests {
             timestamp: 100,
             value: 7,
         };
-        finish_refresh(&cache_path, &entry);
+        write_cache(&cache_path, &entry);
 
         let read = read_refreshing(&cache_path, 160);
 
@@ -487,6 +487,29 @@ mod tests {
         let _ = fs::remove_file(&guard_path);
         assert!(!blocked, "a claim that finds a guard must not reclaim");
         assert!(next, "the stale guard should be gone for the next claim");
+    }
+
+    #[test]
+    fn test_writing_the_cache_keeps_the_throttle_claim_in_place() {
+        let cache_path = unique_cache_path("write_keeps_lock");
+        let lock_path = lock_file_path(&cache_path);
+        let now = current_timestamp();
+        let entry = Entry {
+            timestamp: now,
+            value: 42,
+        };
+
+        assert!(try_claim_spawn(&cache_path, now, THROTTLE_SECONDS));
+        write_cache(&cache_path, &entry);
+        let lock_kept = lock_path.exists();
+        let throttled = !try_claim_spawn(&cache_path, now + 1, THROTTLE_SECONDS);
+        let loaded = read_cache::<Entry>(&cache_path);
+
+        let _ = fs::remove_file(&cache_path);
+        let _ = fs::remove_file(&lock_path);
+        assert!(lock_kept, "writing the cache must leave the claim lock");
+        assert!(throttled, "follow-up claim within the window must lose");
+        assert_eq!(loaded, Some(entry));
     }
 
     #[test]

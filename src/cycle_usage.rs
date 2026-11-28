@@ -73,7 +73,7 @@ pub fn fetch_and_write_cycle_cache(cache_path: &Path) {
             Some(out) => entry_from(out.status.success(), &out.stdout, now, previous.as_ref()),
             None => entry_from(false, &[], now, previous.as_ref()),
         };
-    crate::worker::finish_refresh(cache_path, &entry);
+    crate::worker::write_cache(cache_path, &entry);
 }
 
 /// `gh api` for the Copilot user endpoint. gh picks its token from

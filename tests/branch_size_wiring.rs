@@ -311,6 +311,7 @@ fn test_a_stale_size_is_shown_until_the_next_refresh_replaces_it() {
     repo.shown_after_fetch(1);
     commit_file(repo.home(), "d.txt", "d\n");
     with_ttl(0);
+    repo.sandbox.expire_worker_locks("branch_size_");
 
     let stale = repo.refresh();
     repo.wait_for_worker(1);
