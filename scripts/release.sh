@@ -57,6 +57,36 @@ crate_version() {
   sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1
 }
 
+pinned_dist_version() {
+  sed -n 's/^cargo-dist-version = "\([^"]*\)".*/\1/p' dist-workspace.toml | head -n 1
+}
+
+require_pinned_dist() {
+  local expected dist_output installed semver_re
+  [ -f dist-workspace.toml ] || die "dist-workspace.toml not found"
+  expected="$(pinned_dist_version)"
+  [ -n "$expected" ] || die "cargo-dist-version not found in dist-workspace.toml"
+
+  if ! command -v dist >/dev/null 2>&1; then
+    die "dist $expected is not installed (required by dist-workspace.toml); run 'mise install' or install dist $expected"
+  fi
+
+  if ! dist_output="$(dist --version)"; then
+    die "failed to run 'dist --version' (expected $expected from dist-workspace.toml); run 'mise install' or install dist $expected"
+  fi
+
+  semver_re='([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)'
+  if [[ "$dist_output" =~ $semver_re ]]; then
+    installed="${BASH_REMATCH[1]}"
+  else
+    die "could not parse dist version from '$dist_output' (expected $expected from dist-workspace.toml)"
+  fi
+
+  if [ "$installed" != "$expected" ]; then
+    die "dist version mismatch: installed $installed, expected $expected (from dist-workspace.toml); run 'mise install' or install dist $expected"
+  fi
+}
+
 prepare() {
   local version="${1:-}"
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: $0 [--dry-run] prepare X.Y.Z"
@@ -76,6 +106,7 @@ prepare() {
       die "tag v$version already exists"
     fi
   fi
+  require_pinned_dist
 
   if [ "$DRY_RUN" = true ]; then
     echo "git pull --ff-only"

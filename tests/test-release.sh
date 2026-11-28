@@ -7,8 +7,9 @@ release_script="$root/scripts/release.sh"
 
 test_dir="$(mktemp -d)"
 bin_dir="$test_dir/bin"
+no_dist_bin_dir="$test_dir/bin-no-dist"
 work_dir="$test_dir/repo"
-mkdir -p "$bin_dir" "$work_dir"
+mkdir -p "$bin_dir" "$no_dist_bin_dir" "$work_dir"
 
 error_file="$test_dir/error.log"
 output_file="$test_dir/output.log"
@@ -116,7 +117,21 @@ cat >"$bin_dir/dist" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"${MOCK_DIST_LOG}"
-exit "${MOCK_DIST_EXIT:-0}"
+case "${1:-}" in
+  --version)
+    if [ -n "${MOCK_DIST_VERSION_STDERR:-}" ]; then
+      echo "$MOCK_DIST_VERSION_STDERR" >&2
+    fi
+    if [ "${MOCK_DIST_VERSION_EXIT:-0}" -ne 0 ]; then
+      exit "${MOCK_DIST_VERSION_EXIT}"
+    fi
+    echo "${MOCK_DIST_VERSION:-cargo-dist 0.33.0}"
+    exit 0
+    ;;
+  *)
+    exit "${MOCK_DIST_EXIT:-0}"
+    ;;
+esac
 EOF
 chmod +x "$bin_dir/dist"
 
@@ -135,6 +150,11 @@ cat >"$bin_dir/sleep" <<'EOF'
 exit 0
 EOF
 chmod +x "$bin_dir/sleep"
+
+# Directory with all mock binaries except dist, for missing-dist tests
+for tool in git gh cargo curl sleep; do
+  ln -s "$bin_dir/$tool" "$no_dist_bin_dir/$tool"
+done
 
 reset_env() {
   export PATH="$bin_dir:$PATH"
@@ -160,6 +180,9 @@ reset_env() {
 
   export MOCK_CARGO_EXIT=0
   export MOCK_DIST_EXIT=0
+  export MOCK_DIST_VERSION="cargo-dist 0.33.0"
+  export MOCK_DIST_VERSION_EXIT=0
+  export MOCK_DIST_VERSION_STDERR=""
   export MOCK_CURL_EXIT=0
 
   : >"$git_log"
@@ -176,6 +199,31 @@ name = "copilot-powerline"
 version = "0.7.0"
 EOF
   : >"$work_dir/Cargo.lock"
+  cat >"$work_dir/dist-workspace.toml" <<'EOF'
+[dist]
+cargo-dist-version = "0.33.0"
+EOF
+}
+
+assert_no_prepare_mutations() {
+  grep -Fq 'version = "0.7.0"' "$work_dir/Cargo.toml"
+  if grep -Fq "pull" "$git_log"; then echo "Unexpected pull in git log" >&2; exit 1; fi
+  if grep -Fq "checkout" "$git_log"; then echo "Unexpected checkout in git log" >&2; exit 1; fi
+  if grep -Fq "commit" "$git_log"; then echo "Unexpected commit in git log" >&2; exit 1; fi
+  if grep -Fq "push" "$git_log"; then echo "Unexpected push in git log" >&2; exit 1; fi
+  if [ -s "$cargo_log" ]; then echo "Unexpected cargo invocation: $(cat "$cargo_log")" >&2; exit 1; fi
+  if grep -Fq "plan" "$dist_log"; then echo "Unexpected dist plan invocation" >&2; exit 1; fi
+  if [ -s "$gh_log" ]; then echo "Unexpected gh invocation: $(cat "$gh_log")" >&2; exit 1; fi
+}
+
+assert_prepare_fails() {
+  local label="$1"
+  shift
+  if (cd "$work_dir" && "$release_script" "$@" >"$output_file" 2>"$error_file"); then
+    echo "Expected $label to fail" >&2
+    exit 1
+  fi
+  assert_no_prepare_mutations
 }
 
 # --- Test: Invalid subcommand ---
@@ -228,6 +276,64 @@ if (cd "$work_dir" && "$release_script" prepare 0.8.0 >"$output_file" 2>"$error_
   exit 1
 fi
 grep -Fq "tag v0.8.0 already exists" "$error_file"
+
+# --- Test prepare: dist version mismatch fails before any mutation (normal and --dry-run) ---
+for mode in "" "--dry-run"; do
+  reset_env
+  export MOCK_DIST_VERSION="cargo-dist 0.34.0"
+  assert_prepare_fails "mismatched dist version (${mode:-normal})" ${mode:+"$mode"} prepare 0.8.0
+  grep -Fq "0.34.0" "$error_file"
+  grep -Fq "0.33.0" "$error_file"
+  grep -Fq "mise install" "$error_file"
+  if [ -n "$mode" ] && [ -s "$output_file" ]; then
+    echo "Expected no dry-run plan output on dist mismatch" >&2
+    exit 1
+  fi
+done
+
+# --- Test prepare: dist X.Y.Z format (without cargo- prefix) and stderr warnings ---
+reset_env
+export MOCK_DIST_VERSION="dist 0.33.0"
+export MOCK_DIST_VERSION_STDERR="warning: shim notice 9.9.9"
+(cd "$work_dir" && "$release_script" --dry-run prepare 0.8.0 >"$output_file" 2>"$error_file")
+grep -Fq "dist plan >/dev/null" "$output_file"
+
+# --- Test prepare: missing dist binary fails cleanly in normal and --dry-run modes ---
+for mode in "" "--dry-run"; do
+  reset_env
+  (PATH="$no_dist_bin_dir:/usr/bin:/bin" assert_prepare_fails "missing dist (${mode:-normal})" ${mode:+"$mode"} prepare 0.8.0)
+  grep -Fq "0.33.0" "$error_file"
+  grep -Fq "mise install" "$error_file"
+done
+
+# --- Test prepare: unparseable or failing dist --version fails before any mutation ---
+reset_env
+export MOCK_DIST_VERSION="dist unknown"
+assert_prepare_fails "unparseable dist --version" prepare 0.8.0
+grep -Fq "0.33.0" "$error_file"
+
+reset_env
+export MOCK_DIST_VERSION_EXIT=1
+assert_prepare_fails "failing dist --version" prepare 0.8.0
+grep -Fq "0.33.0" "$error_file"
+grep -Fq "mise install" "$error_file"
+
+# --- Test prepare: missing dist-workspace.toml or pin fails before any mutation ---
+reset_env
+rm -f "$work_dir/dist-workspace.toml"
+assert_prepare_fails "missing dist-workspace.toml" prepare 0.8.0
+grep -Fq "dist-workspace.toml" "$error_file"
+
+reset_env
+echo '[dist]' >"$work_dir/dist-workspace.toml"
+assert_prepare_fails "missing cargo-dist-version" prepare 0.8.0
+grep -Fq "cargo-dist-version" "$error_file"
+
+# --- Test tag: does not require dist ---
+reset_env
+export MOCK_GIT_HEAD_MSG="chore(release): bump version to 0.7.0"
+(cd "$work_dir" && PATH="$no_dist_bin_dir:/usr/bin:/bin" "$release_script" tag >"$output_file" 2>"$error_file")
+grep -Fq "Released v0.7.0" "$output_file"
 
 # --- Test prepare: happy path ---
 reset_env
