@@ -4,11 +4,10 @@ A Rust status-line tool for GitHub Copilot CLI. Every refresh is a fresh process
 
 ## Global
 
-- The hot path stays under 15 ms: no network, no heavy dependencies, no async runtime. Slow work (a `gh` call) runs in a detached background worker that only writes a disk cache.
+- The hot path stays under 15 ms: no network, no heavy dependencies, no async runtime. Slow work (`gh` or `git` commands) runs in a detached background worker that only writes a disk cache.
 - Stdin payloads can be empty or change shape. Deserialize with `Option<T>` or `#[serde(default)]` and never panic.
 - Copilot's SQLite database is opened read-only (`SQLITE_OPEN_READ_ONLY`, `busy_timeout` 500 ms) and never written.
 - State kept across refreshes goes through `src/state.rs` (private cache dir, atomic writes).
-- No absolute machine paths in code, docs, comments or tests.
 
 ## Contracts
 
@@ -17,7 +16,7 @@ A Rust status-line tool for GitHub Copilot CLI. Every refresh is a fresh process
 
 ## Performance
 
-- Only the main refresh path is latency-sensitive. A background worker may block on `gh`, but it needs a bounded runtime.
+- Only the main refresh path is latency-sensitive. A background worker may block on `gh` or `git`, but it needs a bounded runtime.
 - `gh` output is a small JSON document from a trusted local binary, so buffering it is fine.
 
 ## Conventions
