@@ -13,7 +13,7 @@ segments = [             # Full mode segments in display order (default list exc
     "cache",             # Prompt cache hit rate or token count
     "month_cost",        # Month-to-date CLI spend queried from local SQLite database
     "cycle_cost",        # Billing cycle spend across all surfaces via GitHub API (requires `gh`)
-    "pr",                # Current branch's open GitHub PR reference (requires `gh`)
+    "pr",                # Current branch's GitHub PR reference (requires `gh`)
     "reasoning",         # Thinking tokens used by reasoning models
     "total_tokens",      # Cumulative token volume across turns and compactions
     "cache_expiry",      # Reminder after a long break: idle time, prompt cache likely cold
@@ -64,7 +64,7 @@ enabled = true           # Enable GitHub billing cycle cost segment (default: tr
 currency_symbol = "$"    # Currency prefix symbol (default: "$")
 show_aic = false         # Append AI Credits count, e.g. "(X AIC)" alongside USD (default: false)
 decimal_places = 2       # Decimal precision for formatted cost (default: 2)
-cache_ttl_seconds = 300  # Freshness TTL in seconds before running background `gh` refresh (default: 300)
+cache_ttl_seconds = 300  # Freshness TTL in seconds before running background `gh` refresh (default: 300; minimum effective interval is 15)
 alert_above_usd = 600.0  # Highlight cycle once cost strictly exceeds this amount in USD (default: unset / disabled)
 alert_icon = "💸 "       # Icon prepended when alert_above_usd is exceeded (default: "💸 ")
 # prefix = "Cycle:"      # Replaces the segment icon or label in any icon set (default: unset)
@@ -94,7 +94,7 @@ show_tokens = false      # Also show the context size, e.g. "· 92k context" (de
 [pr]
 enabled = true           # Enable pull request segment (default: true; still needs "pr" in `segments`)
 hyperlinks = true        # Make "PR #50" a clickable link to the PR (default: true)
-cache_ttl_seconds = 60   # Freshness TTL in seconds before running background `gh pr view` (default: 60)
+cache_ttl_seconds = 60   # Freshness TTL in seconds before running background `gh pr view` (default: 60; minimum effective interval is 15)
 show_review_state = false # Also spell out "draft", "approved" or "changes requested"; the number is tinted by it regardless, and the plain theme always spells it out (default: false)
 show_unresolved = false   # Show "3 unresolved" while there are unresolved review threads; costs an extra `gh api graphql` call per refresh (default: false)
 
@@ -111,7 +111,7 @@ min_tokens = 0           # Show only at or above this many tokens, e.g. 30000; t
 
 [branch_size]
 enabled = true           # Enable branch size segment (default: true; still needs "branch_size" in `segments`)
-cache_ttl_seconds = 60   # Freshness TTL in seconds before measuring again with background `git diff` (default: 60)
+cache_ttl_seconds = 60   # Freshness TTL in seconds before measuring again with background `git diff` (default: 60; minimum effective interval is 15)
 alert_above_lines = 400  # Show alert_icon once committed plus uncommitted lines added and removed strictly exceed this (default: unset / disabled)
 alert_icon = "🐘 "       # Icon prepended above alert_above_lines (default: "🐘 ")
 # default_branch = "main" # Branch on `origin` to compare with; the segment is hidden if it does not exist there (default: unset, read from `origin/HEAD`)
