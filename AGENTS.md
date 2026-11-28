@@ -1,12 +1,12 @@
 # Agent Guidelines for `copilot-powerline`
 
-Welcome! This document provides architecture overviews, design constraints, and development guidelines for AI coding agents and contributors collaborating on `copilot-powerline`.
+Welcome! This document provides engineering constraints and navigation pointers for AI coding agents and contributors collaborating on `copilot-powerline`.
 
 ---
 
 ## 1. Project Overview
 
-`copilot-powerline` is a fast, modular, and customizable status line tool for GitHub Copilot CLI written in Rust. For its end-to-end data flow, see the [architecture overview](docs/architecture.md).
+When changing the status-line refresh pipeline, read the [architecture overview](docs/architecture.md).
 
 ---
 
@@ -42,7 +42,7 @@ List the tree for the layout; one file per segment lives in `src/segments/`. Not
    - Never write to or lock the Copilot database.
    - Always set a short timeout (`busy_timeout(500ms)`) to prevent blocking the status line if Copilot is writing to SQLite.
 5. **No Machine-Specific Paths**: [scripts/check-machine-paths](scripts/check-machine-paths) enforces portable paths in tracked files.
-6. **Safe Payload Logging**: Never log paths or prompt content.
+6. **Safe Payload Logging**: Never log paths or prompt content in payload logs (`COPILOT_POWERLINE_LOG`, `src/payload_log.rs`).
 
 ---
 
