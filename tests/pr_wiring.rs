@@ -33,6 +33,8 @@ const THREADS: &str = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{
 struct FakeGh {
     bin: PathBuf,
     log: PathBuf,
+    pr_view: PathBuf,
+    threads: PathBuf,
 }
 
 impl FakeGh {
@@ -43,6 +45,22 @@ impl FakeGh {
             .lines()
             .map(str::to_string)
             .collect()
+    }
+
+    fn set_pr_view(&self, json: &str) {
+        fs::write(&self.pr_view, json).unwrap();
+    }
+
+    fn fail_pr_view(&self) {
+        let _ = fs::remove_file(&self.pr_view);
+    }
+
+    fn fail_threads(&self) {
+        let _ = fs::remove_file(&self.threads);
+    }
+
+    fn make_unexecutable(&self) {
+        fs::set_permissions(self.bin.join("gh"), fs::Permissions::from_mode(0o644)).unwrap();
     }
 }
 
@@ -71,7 +89,7 @@ fn fake_gh(sandbox: &Sandbox, pr_view: &str, threads: Option<&str>) -> FakeGh {
              echo \"$*\" | /usr/bin/tr '\\n' ' ' >> '{log}'\n\
              echo >> '{log}'\n\
              case \"$1\" in\n\
-             pr) exec /bin/cat '{pr_view}' ;;\n\
+             pr) [ -f '{pr_view}' ] && exec /bin/cat '{pr_view}' ;;\n\
              api) [ -f '{threads}' ] && exec /bin/cat '{threads}' ;;\n\
              esac\n\
              exit 1\n",
@@ -82,7 +100,12 @@ fn fake_gh(sandbox: &Sandbox, pr_view: &str, threads: Option<&str>) -> FakeGh {
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
-    FakeGh { bin, log }
+    FakeGh {
+        bin,
+        log,
+        pr_view: pr_view_path,
+        threads: threads_path,
+    }
 }
 
 fn refresh(sandbox: &Sandbox, gh: &FakeGh) -> String {
@@ -97,6 +120,49 @@ fn shown_after_fetch(sandbox: &Sandbox, gh: &FakeGh) -> String {
     refresh(sandbox, gh);
     sandbox.wait_for_worker("pr_", 1);
     refresh(sandbox, gh)
+}
+
+fn cache_json_path(sandbox: &Sandbox) -> PathBuf {
+    sandbox
+        .state_files("pr_")
+        .into_iter()
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .expect("PR cache JSON should exist")
+}
+
+fn cached_timestamp(sandbox: &Sandbox) -> u64 {
+    let raw = fs::read_to_string(cache_json_path(sandbox)).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    value["timestamp"].as_u64().unwrap()
+}
+
+/// Caches an open PR with review state and Unresolved Threads under a 0 s TTL,
+/// then prepares the cache for an immediate re-fetch by lowering its stored
+/// `timestamp` (so an update is observable without sleeping) and expiring the
+/// worker lock. Returns the sandbox, fake `gh`, and original cached timestamp.
+fn cached_open_pr_ready_to_refetch() -> (Sandbox, FakeGh, u64) {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(&format!("{REVIEWS_ON}cache_ttl_seconds = 0\n"));
+    let gh = fake_gh(
+        &sandbox,
+        &pr_view("OPEN", "CHANGES_REQUESTED"),
+        Some(THREADS),
+    );
+    assert_eq!(
+        shown_after_fetch(&sandbox, &gh),
+        "PR #50 · changes requested · 3 unresolved"
+    );
+
+    let path = cache_json_path(&sandbox);
+    let mut value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let original_ts = value["timestamp"].as_u64().unwrap();
+    assert!(original_ts > 1);
+    value["timestamp"] = serde_json::json!(1);
+    fs::write(&path, value.to_string()).unwrap();
+    sandbox.expire_worker_locks("pr_");
+
+    (sandbox, gh, original_ts)
 }
 
 #[test]
@@ -232,4 +298,40 @@ fn test_throttle_holds_for_full_window_even_with_zero_ttl() {
         calls_before,
         "throttled refresh should not run gh again"
     );
+}
+
+#[test]
+fn test_a_gh_spawn_failure_keeps_the_cached_pr_and_updates_timestamp() {
+    let (sandbox, gh, original_ts) = cached_open_pr_ready_to_refetch();
+    gh.make_unexecutable();
+
+    let line = shown_after_fetch(&sandbox, &gh);
+
+    assert_eq!(line, "PR #50 · changes requested · 3 unresolved");
+    assert!(cached_timestamp(&sandbox) >= original_ts);
+}
+
+#[test]
+fn test_a_gh_exit_failure_keeps_the_cached_pr_and_updates_timestamp() {
+    let (sandbox, gh, original_ts) = cached_open_pr_ready_to_refetch();
+    let calls_before = gh.calls().len();
+    gh.fail_pr_view();
+
+    let line = shown_after_fetch(&sandbox, &gh);
+
+    assert_eq!(line, "PR #50 · changes requested · 3 unresolved");
+    assert!(cached_timestamp(&sandbox) >= original_ts);
+    assert_eq!(gh.calls().len(), calls_before + 1);
+}
+
+#[test]
+fn test_a_graphql_failure_keeps_the_previous_unresolved_thread_count() {
+    let (sandbox, gh, original_ts) = cached_open_pr_ready_to_refetch();
+    gh.set_pr_view(&pr_view("OPEN", "APPROVED"));
+    gh.fail_threads();
+
+    let line = shown_after_fetch(&sandbox, &gh);
+
+    assert_eq!(line, "PR #50 · approved · 3 unresolved");
+    assert!(cached_timestamp(&sandbox) >= original_ts);
 }

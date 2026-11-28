@@ -189,13 +189,35 @@ fn pr_coordinates(url: &str) -> Option<(&str, &str, u64)> {
     }
 }
 
+/// The cache entry a refresh produces. A failed `gh pr view` keeps the last
+/// known PR (backing off for `cache_ttl_seconds`) instead of hiding the
+/// segment on a transient error.
+fn entry_from(
+    pr: Option<PullRequestInfo>,
+    previous: Option<&PrCacheEntry>,
+    now: u64,
+) -> PrCacheEntry {
+    PrCacheEntry {
+        timestamp: now,
+        pr: pr.or_else(|| previous.and_then(|p| p.pr.clone())),
+    }
+}
+
+/// The prior Unresolved Thread count for the same PR URL, kept when the
+/// GraphQL query fails so a transient error does not render as zero threads.
+fn known_threads(previous: Option<&PrCacheEntry>, url: &str) -> Option<UnresolvedThreads> {
+    previous
+        .and_then(|p| p.pr.as_ref())
+        .filter(|prev| prev.url == url)
+        .and_then(|prev| prev.unresolved_threads)
+}
+
 /// Runs `gh pr view` synchronously and writes the result to the cache file.
 ///
 /// This blocks on a network call, so it must only ever run in the detached
 /// background worker process spawned by `spawn_background_fetch`, never on
 /// the status-line's hot path.
 pub fn fetch_and_write_pr_cache(repo_dir: &Path, cache_path: &Path, show_unresolved: bool) {
-    let now = current_timestamp();
     let deadline = Deadline::start();
 
     let output = output_with_timeout(
@@ -213,15 +235,26 @@ pub fn fetch_and_write_pr_cache(repo_dir: &Path, cache_path: &Path, show_unresol
     let view = output
         .filter(|out| out.status.success())
         .and_then(|out| parse_pr_view(&out.stdout));
-    let pr = view.map(|view| {
-        let mut pr = view.pr;
-        if view.open && show_unresolved {
-            pr.unresolved_threads =
-                fetch_unresolved_threads(repo_dir, &pr.url, deadline.remaining());
+
+    let entry = match view {
+        Some(mut view) => {
+            if view.open && show_unresolved {
+                view.pr.unresolved_threads =
+                    fetch_unresolved_threads(repo_dir, &view.pr.url, deadline.remaining()).or_else(
+                        || {
+                            let previous: Option<PrCacheEntry> =
+                                crate::worker::read_cache(cache_path);
+                            known_threads(previous.as_ref(), &view.pr.url)
+                        },
+                    );
+            }
+            entry_from(Some(view.pr), None, current_timestamp())
         }
-        pr
-    });
-    let entry = PrCacheEntry { timestamp: now, pr };
+        None => {
+            let previous: Option<PrCacheEntry> = crate::worker::read_cache(cache_path);
+            entry_from(None, previous.as_ref(), current_timestamp())
+        }
+    };
 
     write_cache(cache_path, &entry);
 }
@@ -529,5 +562,93 @@ mod tests {
     fn test_get_pr_info_when_gh_not_available() {
         let res = get_pr_info(Path::new("/some/repo"), "main", &PrConfig::default(), false);
         assert!(res.is_none());
+    }
+
+    fn sample_pr(number: u64, unresolved_threads: Option<UnresolvedThreads>) -> PullRequestInfo {
+        PullRequestInfo {
+            number,
+            url: format!("https://github.com/org/repo/pull/{number}"),
+            review_state: Some(ReviewState::ChangesRequested),
+            unresolved_threads,
+        }
+    }
+
+    #[test]
+    fn test_entry_from_stores_fresh_pr_or_none_without_previous_cache() {
+        let pr = sample_pr(50, None);
+        let ok = entry_from(Some(pr.clone()), None, 2000);
+        assert_eq!(ok.timestamp, 2000);
+        assert_eq!(ok.pr, Some(pr));
+
+        let missing = entry_from(None, None, 2000);
+        assert_eq!(missing.timestamp, 2000);
+        assert_eq!(missing.pr, None);
+    }
+
+    #[test]
+    fn test_entry_from_keeps_previous_pr_on_failure_with_new_timestamp() {
+        let prev_pr = sample_pr(
+            50,
+            Some(UnresolvedThreads {
+                count: 3,
+                more: false,
+            }),
+        );
+        let previous = PrCacheEntry {
+            timestamp: 1000,
+            pr: Some(prev_pr.clone()),
+        };
+
+        let failed = entry_from(None, Some(&previous), 2000);
+
+        assert_eq!(failed.timestamp, 2000);
+        assert_eq!(failed.pr, Some(prev_pr));
+    }
+
+    #[test]
+    fn test_entry_from_replaces_previous_pr_on_success() {
+        let previous = PrCacheEntry {
+            timestamp: 1000,
+            pr: Some(sample_pr(50, None)),
+        };
+        let updated = sample_pr(51, None);
+
+        let ok = entry_from(Some(updated.clone()), Some(&previous), 2000);
+
+        assert_eq!(ok.timestamp, 2000);
+        assert_eq!(ok.pr, Some(updated));
+    }
+
+    #[test]
+    fn test_known_threads_preserves_count_only_for_matching_pr_url() {
+        let threads = UnresolvedThreads {
+            count: 3,
+            more: false,
+        };
+        let previous = PrCacheEntry {
+            timestamp: 1000,
+            pr: Some(sample_pr(50, Some(threads))),
+        };
+        let empty_previous = PrCacheEntry {
+            timestamp: 1000,
+            pr: None,
+        };
+
+        assert_eq!(
+            known_threads(Some(&previous), "https://github.com/org/repo/pull/50"),
+            Some(threads)
+        );
+        assert_eq!(
+            known_threads(Some(&previous), "https://github.com/org/repo/pull/51"),
+            None
+        );
+        assert_eq!(
+            known_threads(Some(&empty_previous), "https://github.com/org/repo/pull/50"),
+            None
+        );
+        assert_eq!(
+            known_threads(None, "https://github.com/org/repo/pull/50"),
+            None
+        );
     }
 }
