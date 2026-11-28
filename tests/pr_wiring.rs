@@ -136,11 +136,9 @@ fn cached_timestamp(sandbox: &Sandbox) -> u64 {
     value["timestamp"].as_u64().unwrap()
 }
 
-/// Caches an open PR with review state and Unresolved Threads under a 0 s TTL,
-/// then prepares the cache for an immediate re-fetch by lowering its stored
-/// `timestamp` (so an update is observable without sleeping) and expiring the
-/// worker lock. Returns the sandbox, fake `gh`, and original cached timestamp.
-fn cached_open_pr_ready_to_refetch() -> (Sandbox, FakeGh, u64) {
+/// Caches an open PR with review state and Unresolved Threads under a 0 s TTL
+/// and waits for the first background fetch to finish.
+fn cached_open_pr_with_zero_ttl() -> (Sandbox, FakeGh) {
     let sandbox = Sandbox::new();
     sandbox.write_config(&format!("{REVIEWS_ON}cache_ttl_seconds = 0\n"));
     let gh = fake_gh(
@@ -148,8 +146,19 @@ fn cached_open_pr_ready_to_refetch() -> (Sandbox, FakeGh, u64) {
         &pr_view("OPEN", "CHANGES_REQUESTED"),
         Some(THREADS),
     );
+    refresh(&sandbox, &gh);
+    sandbox.wait_for_worker("pr_", 1);
+    (sandbox, gh)
+}
+
+/// Caches an open PR with review state and Unresolved Threads under a 0 s TTL,
+/// then prepares the cache for an immediate re-fetch by lowering its stored
+/// `timestamp` (so an update is observable without sleeping) and expiring the
+/// worker lock. Returns the sandbox, fake `gh`, and original cached timestamp.
+fn cached_open_pr_ready_to_refetch() -> (Sandbox, FakeGh, u64) {
+    let (sandbox, gh) = cached_open_pr_with_zero_ttl();
     assert_eq!(
-        shown_after_fetch(&sandbox, &gh),
+        refresh(&sandbox, &gh),
         "PR #50 · changes requested · 3 unresolved"
     );
 
@@ -264,22 +273,13 @@ fn test_without_gh_no_pr_worker_starts() {
 
 #[test]
 fn test_throttle_holds_for_full_window_even_with_zero_ttl() {
-    let sandbox = Sandbox::new();
-    sandbox.write_config(&format!("{REVIEWS_ON}cache_ttl_seconds = 0\n"));
-    let gh = fake_gh(
-        &sandbox,
-        &pr_view("OPEN", "CHANGES_REQUESTED"),
-        Some(THREADS),
+    let (sandbox, gh) = cached_open_pr_with_zero_ttl();
+
+    let lock = cache_json_path(&sandbox).with_extension("lock");
+    assert!(
+        lock.exists(),
+        "claim lock should stay on disk after the worker writes the cache"
     );
-
-    refresh(&sandbox, &gh);
-    sandbox.wait_for_worker("pr_", 1);
-
-    let lock = sandbox
-        .state_files("pr_")
-        .into_iter()
-        .find(|p| p.extension().is_some_and(|e| e == "lock"))
-        .expect("claim lock should stay on disk after the worker writes the cache");
     let before = fs::metadata(&lock).unwrap();
     let calls_before = gh.calls().len();
 

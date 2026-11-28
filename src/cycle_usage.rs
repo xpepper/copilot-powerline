@@ -67,12 +67,7 @@ pub fn spawn_background_fetch(cache_path: &Path) {
 pub fn fetch_and_write_cycle_cache(cache_path: &Path) {
     let mut command = api_command(std::env::var_os("COPILOT_GITHUB_TOKEN"));
     let usage = crate::worker::output_with_timeout(&mut command, crate::worker::WORKER_TIMEOUT)
-        .filter(|out| out.status.success())
-        .and_then(|out| {
-            std::str::from_utf8(&out.stdout)
-                .ok()
-                .and_then(parse_user_response)
-        });
+        .and_then(|out| parse_api_output(out.status.success(), &out.stdout));
     let entry = match usage {
         Some(usage) => entry_from(Some(usage), None, crate::github::current_timestamp()),
         None => {
@@ -81,6 +76,13 @@ pub fn fetch_and_write_cycle_cache(cache_path: &Path) {
         }
     };
     crate::worker::write_cache(cache_path, &entry);
+}
+
+fn parse_api_output(succeeded: bool, stdout: &[u8]) -> Option<CycleUsage> {
+    succeeded
+        .then(|| std::str::from_utf8(stdout).ok())
+        .flatten()
+        .and_then(parse_user_response)
 }
 
 /// `gh api` for the Copilot user endpoint. gh picks its token from
@@ -374,11 +376,18 @@ mod tests {
     }
 
     #[test]
+    fn test_api_output_requires_success_and_a_valid_response() {
+        assert_eq!(parse_api_output(true, UNLIMITED.as_bytes()), Some(usage()));
+        assert_eq!(parse_api_output(false, UNLIMITED.as_bytes()), None);
+        assert_eq!(parse_api_output(true, b"{}"), None);
+    }
+
+    #[test]
     fn test_refresh_result_becomes_the_cache_entry() {
         let ok = entry_from(Some(usage()), None, NOW);
         assert_eq!(ok.timestamp, NOW);
         assert_eq!(ok.usage, Some(usage()));
-        // A failed call or an unexpected response hides the segment.
+        // Without a prior cache, a missing result writes None and hides the segment.
         let failed = entry_from(None, None, NOW);
         assert_eq!(failed.timestamp, NOW);
         assert_eq!(failed.usage, None);
