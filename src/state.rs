@@ -121,8 +121,9 @@ where
 }
 
 /// True only for names this tool generates: `<kind>_<16 lowercase hex>` plus
-/// `.json`, `.lock` or a leftover `.tmp.<pid>`. A bare prefix is not enough,
-/// so unrelated files that happen to share a kind's name are never deleted.
+/// `.json`, `.lock`, `.lock.reclaim` or a leftover `.tmp.<pid>`. A bare prefix
+/// is not enough, so unrelated files that happen to share a kind's name are
+/// never deleted.
 fn is_prunable_name(name: &str) -> bool {
     PRUNABLE_KINDS.iter().any(|kind| {
         name.strip_prefix(kind)
@@ -130,7 +131,7 @@ fn is_prunable_name(name: &str) -> bool {
             .and_then(|rest| rest.split_at_checked(16))
             .is_some_and(|(hash, suffix)| {
                 hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-                    && (matches!(suffix, ".json" | ".lock")
+                    && (matches!(suffix, ".json" | ".lock" | ".lock.reclaim")
                         || suffix.strip_prefix(".tmp.").is_some_and(|pid| {
                             !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())
                         }))
@@ -138,10 +139,10 @@ fn is_prunable_name(name: &str) -> bool {
     })
 }
 
-/// Deletes per-session state files (and their `.lock` / leftover `.tmp.<pid>`
-/// siblings) last modified more than `MAX_AGE` ago. Errors are ignored: a
-/// file that cannot be removed is simply tried again on the next scan, and a
-/// racing writer at worst loses one baseline.
+/// Deletes per-session state files (and their `.lock`, `.lock.reclaim` or
+/// leftover `.tmp.<pid>` siblings) last modified more than `MAX_AGE` ago.
+/// Errors are ignored: a file that cannot be removed is simply tried again on
+/// the next scan, and a racing writer at worst loses one baseline.
 fn prune_stale(dir: &Path, now: SystemTime) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -247,6 +248,7 @@ mod tests {
             "month_0123456789abcdef.json",
             "pr_0123456789abcdef.json",
             "pr_0123456789abcdef.lock",
+            "pr_0123456789abcdef.lock.reclaim",
             "spend_0123456789abcdef.tmp.4242",
         ]
         .iter()

@@ -65,15 +65,24 @@ pub fn spawn_background_fetch(cache_path: &Path) {
 /// This blocks on a network call, so it must only ever run in the detached
 /// worker started by `spawn_background_fetch`, never on the hot path.
 pub fn fetch_and_write_cycle_cache(cache_path: &Path) {
-    let now = crate::github::current_timestamp();
-    let previous: Option<CacheEntry> = crate::worker::read_cache(cache_path);
     let mut command = api_command(std::env::var_os("COPILOT_GITHUB_TOKEN"));
-    let entry =
-        match crate::worker::output_with_timeout(&mut command, crate::worker::WORKER_TIMEOUT) {
-            Some(out) => entry_from(out.status.success(), &out.stdout, now, previous.as_ref()),
-            None => entry_from(false, &[], now, previous.as_ref()),
-        };
-    crate::worker::finish_refresh(cache_path, &entry);
+    let usage = crate::worker::output_with_timeout(&mut command, crate::worker::WORKER_TIMEOUT)
+        .and_then(|out| parse_api_output(out.status.success(), &out.stdout));
+    let entry = match usage {
+        Some(usage) => entry_from(Some(usage), None, crate::github::current_timestamp()),
+        None => {
+            let previous: Option<CacheEntry> = crate::worker::read_cache(cache_path);
+            entry_from(None, previous.as_ref(), crate::github::current_timestamp())
+        }
+    };
+    crate::worker::write_cache(cache_path, &entry);
+}
+
+fn parse_api_output(succeeded: bool, stdout: &[u8]) -> Option<CycleUsage> {
+    succeeded
+        .then(|| std::str::from_utf8(stdout).ok())
+        .flatten()
+        .and_then(parse_user_response)
 }
 
 /// `gh api` for the Copilot user endpoint. gh picks its token from
@@ -91,20 +100,10 @@ fn api_command(copilot_token: Option<OsString>) -> Command {
 /// The cache entry a refresh produces. A failed refresh keeps the last known
 /// usage (and backs off for a full TTL) instead of hiding the segment on a
 /// transient error; usage from an ended cycle is dropped on read anyway.
-fn entry_from(
-    succeeded: bool,
-    stdout: &[u8],
-    now: u64,
-    previous: Option<&CacheEntry>,
-) -> CacheEntry {
-    let usage = succeeded
-        .then(|| std::str::from_utf8(stdout).ok())
-        .flatten()
-        .and_then(parse_user_response)
-        .or_else(|| previous.and_then(|p| p.usage.clone()));
+fn entry_from(usage: Option<CycleUsage>, previous: Option<&CacheEntry>, now: u64) -> CacheEntry {
     CacheEntry {
         timestamp: now,
-        usage,
+        usage: usage.or_else(|| previous.and_then(|p| p.usage.clone())),
     }
 }
 
@@ -377,32 +376,32 @@ mod tests {
     }
 
     #[test]
+    fn test_api_output_requires_success_and_a_valid_response() {
+        assert_eq!(parse_api_output(true, UNLIMITED.as_bytes()), Some(usage()));
+        assert_eq!(parse_api_output(false, UNLIMITED.as_bytes()), None);
+        assert_eq!(parse_api_output(true, b"{}"), None);
+    }
+
+    #[test]
     fn test_refresh_result_becomes_the_cache_entry() {
-        let ok = entry_from(true, UNLIMITED.as_bytes(), NOW, None);
+        let ok = entry_from(Some(usage()), None, NOW);
         assert_eq!(ok.timestamp, NOW);
         assert_eq!(ok.usage, Some(usage()));
-        // A failed call or an unexpected response hides the segment.
-        assert_eq!(
-            entry_from(false, UNLIMITED.as_bytes(), NOW, None).usage,
-            None
-        );
-        assert_eq!(entry_from(true, b"{}", NOW, None).usage, None);
+        // Without a prior cache, a missing result writes None and hides the segment.
+        let failed = entry_from(None, None, NOW);
+        assert_eq!(failed.timestamp, NOW);
+        assert_eq!(failed.usage, None);
     }
 
     #[test]
     fn test_failed_refresh_keeps_the_last_known_usage() {
-        let previous = Some(CacheEntry {
+        let previous = CacheEntry {
             timestamp: NOW - TTL,
             usage: Some(usage()),
-        });
-        let failed = entry_from(false, &[], NOW, previous.as_ref());
+        };
+        let failed = entry_from(None, Some(&previous), NOW);
         assert_eq!(failed.timestamp, NOW);
         assert_eq!(failed.usage, Some(usage()));
-        // An unexpected response is a failure too.
-        assert_eq!(
-            entry_from(true, b"{}", NOW, previous.as_ref()).usage,
-            Some(usage())
-        );
     }
 
     #[test]
@@ -414,7 +413,8 @@ mod tests {
                 resets_at: 1_793_491_200,
             }),
         };
-        let ok = entry_from(true, UNLIMITED.as_bytes(), NOW, Some(&previous));
+        let ok = entry_from(Some(usage()), Some(&previous), NOW);
+        assert_eq!(ok.timestamp, NOW);
         assert_eq!(ok.usage, Some(usage()));
     }
 
