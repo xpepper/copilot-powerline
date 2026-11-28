@@ -12,7 +12,7 @@ Welcome! This document provides architecture overviews, design constraints, and 
 1. **Stdin Input**: GitHub Copilot CLI passes a JSON payload via standard input on statusline refreshes (containing `context_window`, `ai_used`, `session_id`, `model`, etc.). Copilot CLI spawns the command in the session's current working directory (following `/cwd` and session switches), so PR/git lookups use the process's own cwd. The payload's `cwd` and `workspace.current_dir` (1.0.90+) carry the same value and are not parsed.
 2. **Configuration**: The tool loads `~/.copilot/powerline.toml` (or a path provided via `--config`), falling back to built-in defaults.
 3. **Database Query**: Queries the local SQLite database (`~/.copilot/session-store.db`) to calculate month-to-date spend across previous sessions. The query scans the whole usage table, so it only runs when `month_cost` is visible, and its result is cached per session for 60 s (`src/month_spend.rs`).
-4. **PR Lookup (optional)**: If the `pr` segment is enabled, reads a disk-cached PR reference for the current branch; a stale or missing cache triggers a throttled, detached background refresh via `gh pr view`, plus `gh api graphql` for the unresolved review threads (see `--fetch-pr-cache` below) so the hot path never blocks on a network call. The `cycle_cost` segment does the same with `gh api /copilot_internal/user` (`--fetch-cycle-usage`, `src/cycle_usage.rs`).
+4. **Background Lookups (optional)**: Segments that need external commands (`gh` or `git`) never block a Refresh. The hot path reads a disk cache and, when it is stale or missing, spawns a throttled, detached background worker: `pr` queries `gh pr view` and `gh api graphql` for the PR reference and unresolved threads (`--fetch-pr-cache`, `src/github.rs`), `cycle_cost` queries `gh api /copilot_internal/user` for Cycle Spend (`--fetch-cycle-usage`, `src/cycle_usage.rs`), and `branch_size` runs `git` to measure Branch Size (`--fetch-branch-size`, `src/branch_size.rs`).
 5. **Cross-refresh State**: Every refresh is a fresh process, so anything compared across refreshes lives in small private files under the user cache dir (`src/state.rs`): the `--toggle` display mode override, per-session snapshots used to flag spend spikes, the cache hit trend and idle time (for the long-break reminder), and the cached month-to-date total of other sessions. Note that the payload's `current_usage` mirrors session totals, so per-step values must be derived from these snapshots.
 6. **Payload Log (optional)**: When `COPILOT_POWERLINE_LOG` names a file, appends one line per refresh (time, hashed session id, totals, idle time) to diagnose stale displays (`src/payload_log.rs`). Never log paths or prompt content.
 7. **Segment Assembly**: Picks `segments` or `compact_segments` based on the display mode, then formats each through the segment dispatch `match` in [src/main.rs](src/main.rs).
@@ -42,8 +42,8 @@ List the tree for the layout; one file per segment lives in `src/segments/`. Not
 
 1. **Sub-15ms Execution**:
    - This tool runs inside an interactive terminal status line loop.
-   - Do not introduce heavy dependencies, async runtimes (e.g. Tokio), or network requests during status line execution.
-   - The `pr` segment is the one feature that needs network access (`gh pr view`). It never runs that call inline: it only reads a disk-backed cache and, when the cache is stale, spawns a detached, throttled background process (this same binary re-invoked with `--fetch-pr-cache`) to refresh it. Follow the same pattern for any future segment that needs an external command or network call, using the refresh, spawn and timeout helpers in `src/worker.rs`.
+   - Do not introduce heavy dependencies, async runtimes (e.g. Tokio), network requests, or external subprocesses during status line execution.
+   - Segments that need `gh` or `git` (`pr` via `--fetch-pr-cache`, `cycle_cost` via `--fetch-cycle-usage`, and `branch_size` via `--fetch-branch-size`) never run those commands inline: each reads a disk-backed cache and, when it is stale or missing, spawns a detached, throttled background worker (this same binary re-invoked with that flag) to refresh it. Follow the same pattern for any future Segment that needs an external command or network call, using the refresh, spawn and timeout helpers in `src/worker.rs`.
 2. **Bundled SQLite**: [tests/repo_rules.rs](tests/repo_rules.rs) enforces the self-contained SQLite dependency.
 3. **Defensive Stdin Parsing**:
    - Copilot CLI payloads may change over time or be empty. Never assume a field is always present.
@@ -79,7 +79,7 @@ When adding a new segment (e.g., `git`, `model`, `duration`):
 
 Always follow test-first development for behavioural changes.
 
-Run the checks defined in [the CI workflow](.github/workflows/ci.yml), the source of truth for formatting, linting (including compiler warnings), tests, packaging, and release builds.
+Run the checks defined in [the CI workflow](.github/workflows/ci.yml), the source of truth for formatting, linting (including compiler warnings), tests, packaging, and release builds. Local runs can omit `--verbose` from the CI Cargo commands (`cargo test`, `cargo build --release`) so test and build summaries stay readable.
 
 Also run these local smoke checks, which CI does not cover:
 
@@ -108,7 +108,7 @@ On pull requests, CI's `Mutants` job runs the same script. It is advisory, not a
 
 ### Issue tracker
 
-Issues live in GitHub Issues on `xpepper/copilot-powerline`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues on `xpepper/copilot-powerline`, managed with the `gh` CLI. Read issues with `gh issue view <n> --json number,title,body,labels,comments` to get complete, untruncated comments; see `docs/agents/issue-tracker.md` for the rest of the conventions.
 
 ### Triage labels
 
