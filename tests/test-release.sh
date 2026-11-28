@@ -48,7 +48,17 @@ case "${1:-}" in
     fi
     ;;
   log)
-    echo "${MOCK_GIT_HEAD_MSG:-chore(release): bump version to 0.8.0}"
+    head_only=0
+    for arg in "$@"; do
+      case "$arg" in
+        -1|-n1) head_only=1 ;;
+      esac
+    done
+    if [ "$head_only" = "0" ] && [ -n "${MOCK_GIT_LOG_HISTORY+x}" ]; then
+      printf '%s\n' "$MOCK_GIT_LOG_HISTORY"
+    else
+      printf '%s\n' "${MOCK_GIT_HEAD_MSG:-chore(release): bump version to 0.8.0}"
+    fi
     exit 0
     ;;
   checkout|add|commit|push|tag)
@@ -169,6 +179,7 @@ reset_env() {
   export MOCK_GIT_PULL_EXIT=0
   export MOCK_GIT_TAG_EXISTS=0
   export MOCK_GIT_HEAD_MSG="chore(release): bump version to 0.8.0"
+  unset MOCK_GIT_LOG_HISTORY
   export MOCK_GIT_EXIT=0
 
   export MOCK_GH_PR_EXIT=0
@@ -226,6 +237,20 @@ assert_prepare_fails() {
   assert_no_prepare_mutations
 }
 
+setup_post_bump_history() {
+  local bump_subject="$1"
+  reset_env
+  export MOCK_GIT_HEAD_MSG="fix(release): follow-up fix after bump"
+  export MOCK_GIT_LOG_HISTORY="${MOCK_GIT_HEAD_MSG}"$'\n'"${bump_subject}"$'\n'"feat: earlier commit"
+}
+
+assert_no_tag_created() {
+  if grep -Fq "tag -a" "$git_log"; then
+    echo "Unexpected tag in git log" >&2
+    exit 1
+  fi
+}
+
 # --- Test: Invalid subcommand ---
 reset_env
 if (cd "$work_dir" && "$release_script" unknown_subcmd >"$output_file" 2>"$error_file"); then
@@ -233,6 +258,7 @@ if (cd "$work_dir" && "$release_script" unknown_subcmd >"$output_file" 2>"$error
   exit 1
 fi
 grep -Fq "usage: " "$error_file"
+grep -Fq -- "--allow-commits-after-bump" "$error_file"
 
 # --- Test prepare: usage / invalid version ---
 reset_env
@@ -382,13 +408,13 @@ fi
 grep -Fq "tag v0.7.0 already exists" "$error_file"
 
 # --- Test tag: wrong commit message ---
-reset_env
-export MOCK_GIT_HEAD_MSG="feat: unrelated change"
+setup_post_bump_history "chore(release): bump version to 0.7.0"
 if (cd "$work_dir" && "$release_script" tag >"$output_file" 2>"$error_file"); then
   echo "Expected wrong commit message in tag to fail" >&2
   exit 1
 fi
 grep -Fq "HEAD is not the version bump commit for 0.7.0" "$error_file"
+grep -Fq -- "--allow-commits-after-bump" "$error_file"
 
 # --- Test tag: workflow run timeout ---
 reset_env
@@ -506,6 +532,67 @@ reset_env
 export MOCK_GIT_HEAD_MSG="feat: unrelated"
 (cd "$work_dir" && "$release_script" --dry-run tag >"$output_file" 2>"$error_file")
 grep -Fq "warning: HEAD is not the version bump commit for 0.7.0 (dry-run)" "$error_file"
+grep -Fq -- "--allow-commits-after-bump" "$error_file"
 grep -Fq "git tag -a v0.7.0 -m v0.7.0" "$output_file"
+
+# --- Test tag: --allow-commits-after-bump succeeds when bump commit is in history ---
+setup_post_bump_history "chore(release): bump version to 0.7.0 (#165)"
+(cd "$work_dir" && "$release_script" --allow-commits-after-bump tag >"$output_file" 2>"$error_file")
+grep -Fq "tag -a v0.7.0 -m v0.7.0" "$git_log"
+grep -Fq "push origin v0.7.0" "$git_log"
+grep -Fq "Released v0.7.0" "$output_file"
+if [ -s "$error_file" ]; then
+  echo "Unexpected stderr on --allow-commits-after-bump happy path: $(cat "$error_file")" >&2
+  exit 1
+fi
+
+# --- Test tag: --allow-commits-after-bump accepted after subcommand ---
+setup_post_bump_history "chore(release): bump version to 0.7.0"
+(cd "$work_dir" && "$release_script" tag --allow-commits-after-bump >"$output_file" 2>"$error_file")
+grep -Fq "Released v0.7.0" "$output_file"
+
+# --- Test tag: --allow-commits-after-bump fails when version bump is absent from history ---
+for non_matching_bump in \
+  "chore(release): bump version to 0.6.0" \
+  "chore(release): bump version to 0.7.01" \
+  "chore(release): bump version to 0.7.0-rc.1"; do
+  setup_post_bump_history "$non_matching_bump"
+  if (cd "$work_dir" && "$release_script" --allow-commits-after-bump tag >"$output_file" 2>"$error_file"); then
+    echo "Expected '$non_matching_bump' not to satisfy 0.7.0 bump check" >&2
+    exit 1
+  fi
+  grep -Fq "no version bump commit for 0.7.0 found in history" "$error_file"
+  assert_no_tag_created
+done
+
+# --- Test tag: --allow-commits-after-bump with --dry-run warns when bump is absent from history ---
+setup_post_bump_history "chore(release): bump version to 0.6.0"
+(cd "$work_dir" && "$release_script" --dry-run --allow-commits-after-bump tag >"$output_file" 2>"$error_file")
+grep -Fq "warning: no version bump commit for 0.7.0 found in history (dry-run)" "$error_file"
+grep -Fq "git tag -a v0.7.0 -m v0.7.0" "$output_file"
+assert_no_tag_created
+
+# --- Test tag: --allow-commits-after-bump works with --dry-run / -n in any flag order ---
+for order in \
+  "--dry-run --allow-commits-after-bump tag" \
+  "--allow-commits-after-bump --dry-run tag" \
+  "tag --dry-run --allow-commits-after-bump" \
+  "tag --allow-commits-after-bump --dry-run" \
+  "-n --allow-commits-after-bump tag"; do
+  setup_post_bump_history "chore(release): bump version to 0.7.0"
+  read -r -a cli_args <<<"$order"
+  (cd "$work_dir" && "$release_script" "${cli_args[@]}" >"$output_file" 2>"$error_file")
+  grep -Fq "git tag -a v0.7.0 -m v0.7.0" "$output_file"
+  if [ -s "$error_file" ]; then
+    echo "Unexpected stderr for '$order': $(cat "$error_file")" >&2
+    exit 1
+  fi
+  assert_no_tag_created
+done
+
+# --- Test prepare: rejects --allow-commits-after-bump before any mutation ---
+reset_env
+assert_prepare_fails "--allow-commits-after-bump on prepare" --allow-commits-after-bump prepare 0.8.0
+grep -Fq -- "--allow-commits-after-bump" "$error_file"
 
 echo "All release script tests passed!"

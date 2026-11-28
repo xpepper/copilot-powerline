@@ -25,6 +25,14 @@ scripts/release.sh --dry-run tag   # optional preview
 scripts/release.sh tag             # tag main, watch the run, verify crates.io, append notes
 ```
 
+If a release fails and a fix merges onto `main` after the version-bump commit, retry tagging with `--allow-commits-after-bump`:
+
+```bash
+scripts/release.sh --allow-commits-after-bump tag
+```
+
+This relaxes the requirement that `HEAD` itself be the version-bump commit, while still checking that a bump commit for the current `Cargo.toml` version is in `HEAD`'s history.
+
 The manual steps follow, for when the script cannot be used.
 
 ## Prepare a release

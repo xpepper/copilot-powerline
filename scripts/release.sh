@@ -3,9 +3,12 @@
 #
 #   scripts/release.sh [--dry-run] prepare X.Y.Z   bump the version, run the release checks,
 #                                                  push a branch and open the bump PR
-#   scripts/release.sh [--dry-run] tag             after the bump PR is merged: tag main,
+#   scripts/release.sh [--dry-run] [--allow-commits-after-bump] tag
+#                                                  after the bump PR is merged: tag main,
 #                                                  push the tag, watch the release run,
-#                                                  verify crates.io, append generated notes
+#                                                  verify crates.io, append generated notes.
+#                                                  Pass --allow-commits-after-bump to retry
+#                                                  after follow-up commits merge on main.
 #
 # Merging the PR stays manual on purpose: it is the human review point.
 set -euo pipefail
@@ -18,10 +21,12 @@ case "${DRY_RUN:-false}" in
   *) DRY_RUN=false ;;
 esac
 
+ALLOW_COMMITS_AFTER_BUMP=false
 args=()
 for arg in "$@"; do
   case "$arg" in
     --dry-run|-n) DRY_RUN=true ;;
+    --allow-commits-after-bump) ALLOW_COMMITS_AFTER_BUMP=true ;;
     *) args+=("$arg") ;;
   esac
 done
@@ -88,6 +93,7 @@ require_pinned_dist() {
 }
 
 prepare() {
+  [ "$ALLOW_COMMITS_AFTER_BUMP" = false ] || die "--allow-commits-after-bump is only valid for tag"
   local version="${1:-}"
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: $0 [--dry-run] prepare X.Y.Z"
   require_clean_tree
@@ -155,6 +161,28 @@ EOF
 Merge, then run \`scripts/release.sh tag\`."
 }
 
+require_bump_commit() {
+  local version="$1"
+  local escaped_version="${version//./\\.}"
+  local pattern="bump version to ${escaped_version}([^0-9A-Za-z.-]|$)"
+  local -a log_args=(--format='%s')
+  local msg hint=""
+  if [ "$ALLOW_COMMITS_AFTER_BUMP" = true ]; then
+    msg="no version bump commit for $version found in history"
+  else
+    log_args=(-1 "${log_args[@]}")
+    msg="HEAD is not the version bump commit for $version"
+    hint="; pass --allow-commits-after-bump to retry after post-bump commits"
+  fi
+  if ! git log "${log_args[@]}" | grep -E -- "$pattern" >/dev/null; then
+    if [ "$DRY_RUN" = true ]; then
+      echo "warning: $msg (dry-run)$hint" >&2
+    else
+      die "$msg$hint"
+    fi
+  fi
+}
+
 tag() {
   require_clean_tree
   require_main_branch
@@ -168,13 +196,7 @@ tag() {
       die "tag $tag_name already exists"
     fi
   fi
-  if ! git log -1 --format='%s' | grep -q "bump version to $version"; then
-    if [ "$DRY_RUN" = true ]; then
-      echo "warning: HEAD is not the version bump commit for $version (dry-run)" >&2
-    else
-      die "HEAD is not the version bump commit for $version"
-    fi
-  fi
+  require_bump_commit "$version"
 
   if [ "$DRY_RUN" = true ]; then
     echo "git pull --ff-only"
@@ -219,5 +241,5 @@ $notes"
 case "${1:-}" in
   prepare) shift; prepare "$@" ;;
   tag) tag ;;
-  *) die "usage: $0 [--dry-run] prepare X.Y.Z | tag" ;;
+  *) die "usage: $0 [--dry-run] prepare X.Y.Z | [--dry-run] [--allow-commits-after-bump] tag" ;;
 esac
