@@ -33,3 +33,6 @@ strip = true
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"
+
+[lints.clippy]
+fn_params_excessive_bools = "warn"

@@ -56,7 +56,7 @@ For implementation steps when adding a segment, see the [segment guide](docs/add
 
 Always follow test-first development for behavioural changes.
 
-Run the checks defined in [the CI workflow](.github/workflows/ci.yml), the source of truth for formatting, linting (including compiler warnings), tests, packaging, and release builds. Local runs can omit `--verbose` from the CI Cargo commands (`cargo test`, `cargo build --release`) so test and build summaries stay readable.
+Run the checks defined in [the CI workflow](.github/workflows/ci.yml), the source of truth for formatting, linting (including compiler warnings), tests, packaging, and release builds. Locally, run `cargo test -q` and `cargo build --release` in place of CI's `--verbose` forms, so test and build summaries stay readable.
 
 Also run these local smoke checks, which CI does not cover:
 
@@ -68,7 +68,7 @@ echo '{"context_window":{"current_context_tokens":0,"displayed_context_limit":20
 echo '{"context_window":{"current_context_tokens":120000,"displayed_context_limit":200000,"current_context_used_percentage":60},"ai_used":{"total_nano_aiu":500000000000}}' | cargo run -- --style capsule --theme nord
 ```
 
-Before pushing a PR branch, run `scripts/mutants-diff`; kill every MISSED mutant with a test, or exclude it in [.cargo/mutants.toml](.cargo/mutants.toml) with the reason.
+Before pushing a PR branch that changes Rust code, run `scripts/mutants-diff`; kill every MISSED mutant with a test, or exclude it in [.cargo/mutants.toml](.cargo/mutants.toml) with the reason.
 
 On pull requests, CI's `Mutants` job runs the same script. It is advisory, not a required check: survivors are listed in the job summary and the `mutants.out` artifact.
 
