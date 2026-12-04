@@ -22,6 +22,7 @@ mod segments;
 mod spend;
 mod state;
 mod theme;
+mod utc;
 mod worker;
 
 use cli::Cli;
