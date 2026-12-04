@@ -133,6 +133,19 @@ mise use -g github:xpepper/copilot-powerline
 
 For the status-line command, use the real binary path printed by `mise which copilot-powerline` rather than the mise shim: the shim starts `mise` on every refresh, roughly doubling run time. That path includes the version, so update `~/.copilot/settings.json` after upgrading. mise may hide a release for a while after it is published; if it reports no matching versions, pin one explicitly (for example `github:xpepper/copilot-powerline@0.8.0`).
 
+### Install with Nix
+
+The flake builds from source on Linux (x86_64 and arm64) and macOS (Apple Silicon):
+
+```bash
+nix run github:xpepper/copilot-powerline -- --version   # try it
+nix profile install github:xpepper/copilot-powerline    # install it
+```
+
+If flakes are not enabled, add `--extra-experimental-features 'nix-command flakes'` after `nix`. For NixOS or home-manager, add the repository as a flake input and use `packages.<system>.default`.
+
+The package does not include `gh`, which the optional `pr` and `cycle_cost` segments need: install it separately.
+
 ### Install with Cargo
 
 `cargo install copilot-powerline` compiles the crate from crates.io. It requires a current stable Rust toolchain with Cargo.

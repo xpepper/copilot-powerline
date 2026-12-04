@@ -29,6 +29,17 @@ CI also checks shell scripts and enforces the mechanical repository rules (porta
 
 Documentation-only changes do not need Rust checks, but please confirm Markdown renders correctly and that commands and claims match the current implementation.
 
+### Nix flake
+
+You do not need Nix installed to work on `flake.nix`: Docker is enough. To update `flake.lock` after changing the version in `rust-toolchain.toml`:
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work nixos/nix \
+  nix --extra-experimental-features 'nix-command flakes' flake update rust-overlay
+```
+
+To build the flake and run the result, replace `flake update rust-overlay` with `run . -- --version`. Nix only sees files that git tracks, so `git add` new ones first.
+
 ## Scope and design
 
 Bug fixes, documentation improvements, and focused usability changes are welcome. For a new status-line segment, open an issue first and explain:

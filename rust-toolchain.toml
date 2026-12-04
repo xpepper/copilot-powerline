@@ -2,7 +2,8 @@
 #
 # Both local `rustup` and `actions-rust-lang/setup-rust-toolchain@v1` in CI
 # read this file. Keep `channel` and `rust-version` in `Cargo.toml` in step
-# when bumping.
+# when bumping. The Nix flake reads it too: after a bump, update flake.lock (see
+# CONTRIBUTING.md) so that the flake can find the new version.
 [toolchain]
 channel = "1.100.0"
 components = ["clippy", "rustfmt"]

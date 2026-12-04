@@ -1,0 +1,38 @@
+name: Nix
+
+# Pull requests build the flake only when they change a file listed here; pushes
+# to main always do. Advisory, like Mutants: it is not part of `CI ok`.
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+    paths:
+      - flake.nix
+      - flake.lock
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/workflows/nix.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Nix (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # One runner per system in flake.nix.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+
+      - name: Build and run the flake
+        run: nix run --print-build-logs . -- --version
