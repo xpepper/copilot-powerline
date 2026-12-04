@@ -10,10 +10,6 @@ Identifiers, comments and user-facing docs (README, `examples/powerline.toml`, h
 
 A setting that crosses a boundary (config key, hidden worker flag, function parameter) keeps one name and one polarity end to end: `show_unresolved` in config stays `show_unresolved` in the worker and `--show-unresolved` on its command line.
 
-## Flag arguments
-
-A function takes at most one `bool` parameter. When two or more travel together, pass the config struct they come from (e.g. `&PrConfig`) or an enum, so a call site reads without the signature.
-
 ## Comments describe the code
 
 A comment states what the code does or why, in terms that stay true wherever the code runs. Observations about this repository's own PRs, history or data belong in the commit message.
