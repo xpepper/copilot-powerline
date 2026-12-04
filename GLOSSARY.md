@@ -83,6 +83,10 @@ _Avoid_: Expired cache, cache expiry
 The warning shown once Idle Time passes the Prompt Cache lifetimes, saying the cache is likely cold.
 _Avoid_: Cache expiry, TTL warning
 
+**Flash**:
+The short-lived notice of a recent large Cache Miss, with its price and likely cause, or of a compaction.
+_Avoid_: Alert, notification, event feed
+
 ## Spend
 
 **AI Credit**:

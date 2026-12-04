@@ -123,6 +123,8 @@ pub struct Config {
     pub fusion: FusionConfig,
     #[serde(default)]
     pub tool_overhead: ToolOverheadConfig,
+    #[serde(default)]
+    pub flash: FlashConfig,
 }
 
 fn default_theme() -> String {
@@ -499,6 +501,7 @@ impl Default for Config {
             model: ModelConfig::default(),
             fusion: FusionConfig::default(),
             tool_overhead: ToolOverheadConfig::default(),
+            flash: FlashConfig::default(),
         }
     }
 }
@@ -566,6 +569,44 @@ impl Default for ToolOverheadConfig {
             enabled: true,
             prefix: None,
             min_tokens: 0,
+        }
+    }
+}
+
+/// Optional short-lived notice of a Step that sent a large number of tokens
+/// not read from the Prompt Cache, with its price and likely cause, or of a
+/// compaction (e.g. `Flash: wrote 159k · $0.40 · idle 8m`). Read from the
+/// session's event log.
+///
+/// Not in the default `segments` list: add `"flash"` to opt in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FlashConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub prefix: Option<String>,
+    /// Input tokens not read from the cache that make a Step worth showing.
+    #[serde(default = "default_flash_min_tokens")]
+    pub min_tokens: u64,
+    /// How long an event stays on screen.
+    #[serde(default = "default_flash_visible_seconds")]
+    pub visible_seconds: u64,
+}
+
+fn default_flash_min_tokens() -> u64 {
+    20_000
+}
+
+fn default_flash_visible_seconds() -> u64 {
+    90
+}
+
+impl Default for FlashConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            prefix: None,
+            min_tokens: default_flash_min_tokens(),
+            visible_seconds: default_flash_visible_seconds(),
         }
     }
 }
@@ -770,6 +811,23 @@ mod tests {
         let cfg = Config::from_toml("[tokens]\nshow_percentage = false\n").unwrap();
         assert!(!cfg.tokens.show_percentage);
         assert_eq!(cfg.tokens.alert_threshold, 100_000);
+    }
+
+    #[test]
+    fn test_flash_is_opt_in_with_a_20k_floor_and_a_90s_window() {
+        let cfg = Config::default();
+        assert!(!cfg.segments.iter().any(|s| s == "flash"));
+        assert!(!cfg.compact_segments.iter().any(|s| s == "flash"));
+        for flash in [
+            cfg.flash,
+            Config::from_toml("[flash]\n").unwrap().flash,
+            Config::from_toml("").unwrap().flash,
+        ] {
+            assert!(flash.enabled);
+            assert_eq!(flash.min_tokens, 20_000);
+            assert_eq!(flash.visible_seconds, 90);
+            assert_eq!(flash.prefix, None);
+        }
     }
 
     #[test]
@@ -1005,6 +1063,7 @@ mod tests {
         all.model.prefix = prefix.clone();
         all.fusion.prefix = prefix.clone();
         all.tool_overhead.prefix = prefix.clone();
+        all.flash.prefix = prefix.clone();
         all.branch_size.default_branch = Some("main".to_string());
         all.branch_size.alert_above_lines = Some(1);
         all.pr.prefix = prefix;

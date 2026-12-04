@@ -7,7 +7,7 @@ style = "minimal"        # Layout style: "minimal", "powerline", "capsule", "pla
 icon_set = "nerd"        # Glyph style: "nerd" (Nerd Font), "emoji", "plain" (text labels) (default: "plain")
 theme = "colorblind"     # Color palette: "colorblind", "github", "nord", "tokyo-night", "plain" (default: "colorblind")
 mode = "full"            # "full" shows `segments`, "compact" shows `compact_segments`; `--toggle` switches (default: "full")
-segments = [             # Full mode segments in display order (default list excludes "pr", "model", "fusion", "cycle_cost", "tool_overhead", "branch_size")
+segments = [             # Full mode segments in display order (default list excludes "pr", "model", "fusion", "cycle_cost", "tool_overhead", "branch_size", "flash")
     "tokens",            # Active context tokens used vs model limit and percentage
     "session_cost",      # Current session spend in USD
     "cache",             # Prompt cache hit rate or token count
@@ -20,6 +20,7 @@ segments = [             # Full mode segments in display order (default list exc
     # "model",           # Active model, and where `auto` routing sent the request
     # "fusion",          # Fusion pattern, observed models/roles, handoffs and outcome
     # "tool_overhead",   # Size of the tool definitions sent with every request, and their share of the window
+    # "flash",           # Short notice of a large cache miss (size, price, likely cause) or a compaction
     # "branch_size",     # Lines and files the branch changed vs the remote default branch, plus uncommitted lines (requires `git`)
 ]
 compact_segments = [     # Compact mode segments (default: tokens, session_cost, month_cost, cache_expiry)
@@ -108,6 +109,12 @@ enabled = true           # Enable Fusion routing segment (default: true; still n
 [tool_overhead]
 enabled = true           # Enable tool overhead segment (default: true; still needs "tool_overhead" in `segments`)
 min_tokens = 0           # Show only at or above this many tokens, e.g. 30000; the median session uses about 9k (default: 0, always shown)
+
+[flash]
+enabled = true           # Enable cost flash segment (default: true; still needs "flash" in `segments`)
+min_tokens = 20000       # Input tokens not read from the cache that make a step worth showing (default: 20000)
+visible_seconds = 90     # How long an event stays on screen (default: 90)
+# prefix = "Flash:"      # Replaces the segment icon or label in any icon set (default: unset)
 
 [branch_size]
 enabled = true           # Enable branch size segment (default: true; still needs "branch_size" in `segments`)

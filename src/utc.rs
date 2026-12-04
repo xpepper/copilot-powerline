@@ -33,6 +33,34 @@ pub fn midnight(date: &str) -> Option<u64> {
     u64::try_from(days * 86_400).ok()
 }
 
+/// A `YYYY-MM-DDTHH:MM:SS[.fraction]Z` timestamp, in Unix milliseconds.
+pub fn timestamp_ms(timestamp: &str) -> Option<u64> {
+    let (date, time) = timestamp.strip_suffix('Z')?.split_once('T')?;
+    let (clock, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    let mut parts = clock.split(':');
+    let hours = two_digits(parts.next()?, 23)?;
+    let minutes = two_digits(parts.next()?, 59)?;
+    let seconds = two_digits(parts.next()?, 59)?;
+    if parts.next().is_some() || fraction.is_empty() || !is_digits(fraction) {
+        return None;
+    }
+    // The first three digits of the fraction, padded: `.5` is 500 ms.
+    let millis: u64 = format!("{fraction:0<3}").get(..3)?.parse().ok()?;
+    Some((midnight(date)? + hours * 3_600 + minutes * 60 + seconds) * 1_000 + millis)
+}
+
+/// A two-digit number from 0 to `max`.
+fn two_digits(part: &str, max: u64) -> Option<u64> {
+    (part.len() == 2 && is_digits(part))
+        .then(|| part.parse().ok())
+        .flatten()
+        .filter(|&value| value <= max)
+}
+
+fn is_digits(part: &str) -> bool {
+    part.bytes().all(|b| b.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,5 +97,34 @@ mod tests {
         assert_eq!(midnight("2026-13-01"), None);
         assert_eq!(midnight("2026-11-1"), None);
         assert_eq!(midnight("1969-12-31"), None);
+    }
+
+    #[test]
+    fn test_timestamp_in_milliseconds() {
+        assert_eq!(timestamp_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(timestamp_ms("1970-01-02T01:02:03.004Z"), Some(90_123_004));
+        assert_eq!(timestamp_ms("1970-01-01T23:59:59.5Z"), Some(86_399_500));
+        assert_eq!(timestamp_ms("1970-01-01T00:00:00.123456Z"), Some(123));
+    }
+
+    #[test]
+    fn test_timestamp_rejects_other_shapes() {
+        for bad in [
+            "1970-01-01",
+            "1970-01-01T00:00:00",
+            "1970-01-01T00:00:00+02:00",
+            "1970-01-01T24:00:00Z",
+            "1970-01-01T00:60:00Z",
+            "1970-01-01T00:00:60Z",
+            "1970-01-01T0:00:00Z",
+            "1970-01-01T+1:00:00Z",
+            "1970-01-01T00:00Z",
+            "1970-01-01T00:00:00:00Z",
+            "1970-01-01T00:00:00.Z",
+            "1970-01-01T00:00:00.1x3Z",
+            "1970-13-01T00:00:00Z",
+        ] {
+            assert_eq!(timestamp_ms(bad), None, "{bad}");
+        }
     }
 }

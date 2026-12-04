@@ -2,6 +2,7 @@ pub mod branch_size;
 pub mod cache;
 pub mod cache_expiry;
 pub mod cycle_cost;
+pub mod flash;
 pub mod fusion;
 pub mod model;
 pub mod month_cost;
@@ -65,6 +66,7 @@ mod tests {
             fusion::NAME,
             pr::NAME,
             tool_overhead::NAME,
+            flash::NAME,
             branch_size::NAME,
         ];
         let config = crate::config::Config::default();
