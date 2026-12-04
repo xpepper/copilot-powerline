@@ -105,15 +105,8 @@ impl Step {
     }
 
     fn sub_agent_line(&self) -> String {
-        let mut value: Value = serde_json::from_str(&self.line()).unwrap();
-        value["agentId"] = "sub-1".into();
-        // Copilot writes `type` first, and the reader relies on it.
-        let rest = value.to_string();
-        let rest = rest.replace(r#","type":"session.usage_record""#, "");
-        format!(
-            r#"{{"type":"session.usage_record",{}"#,
-            rest.strip_prefix('{').unwrap()
-        )
+        self.line()
+            .replacen(r#","data":"#, r#","agentId":"sub-1","data":"#, 1)
     }
 }
 
