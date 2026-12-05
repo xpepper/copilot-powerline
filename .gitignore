@@ -2,3 +2,9 @@
 /.gem-pr-cache/
 /mutants.out*/
 /.claude/
+
+# Local agent overrides
+*.local.md
+# Agent skills (installed via skills-lock.json)
+.agents/
+.claude/skills/
