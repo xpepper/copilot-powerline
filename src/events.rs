@@ -2,31 +2,33 @@
 //! payload does not carry.
 //!
 //! The file is internal and undocumented, so every read fails quietly: a
-//! missing or unreadable file, or a line in an unexpected shape, gives `None`
-//! and the segment that asked simply hides.
+//! missing or unreadable file, or a line in an unexpected shape, is skipped
+//! and the segment that needed it simply hides.
+//!
+//! Each Refresh reads only what the log has beyond the point the last one
+//! stopped at, and folds it into a per-session [`Summary`]. Without a usable
+//! saved summary it reads the last [`WINDOW`] bytes, so no Refresh reads more
+//! than that however much the log has grown.
 
+use crate::state;
 use crate::utc;
-use serde::Deserialize;
-use std::fs;
+use crate::worker;
+use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
+use std::fs::File;
+use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
-
-/// Every Usage Record line starts with this, so other lines are skipped
-/// without parsing them.
-const USAGE_RECORD_PREFIX: &[u8] = br#"{"type":"session.usage_record""#;
-
-/// Every compaction result line starts with this.
-const COMPACTION_PREFIX: &[u8] = br#"{"type":"session.compaction_complete""#;
+use std::path::{Path, PathBuf};
 
 /// Something the main agent did: a Step, or a successful compaction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MainEvent {
     Step(Step),
     Compaction(Compaction),
 }
 
 /// A main-agent Step, from its Usage Record. Times are Unix milliseconds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub ended_ms: u64,
     pub duration_ms: u64,
@@ -44,7 +46,7 @@ pub struct Step {
 }
 
 /// A compaction that replaced older messages with a summary.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compaction {
     pub ended_ms: u64,
     pub tokens_before: u64,
@@ -53,7 +55,7 @@ pub struct Compaction {
 
 /// The size of the tool definitions on a main-agent Step, from its Usage
 /// Record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRecord {
     pub tool_tokens: u64,
 }
@@ -76,7 +78,7 @@ impl MainEvent {
 
 /// The main events that ended within a window of time, oldest first, and
 /// the Step before them.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentEvents {
     /// The Step before `events`, which the first of them is compared with.
     pub previous: Option<Step>,
@@ -113,12 +115,8 @@ impl RecentEvents {
     }
 }
 
-/// How much of the end of the Event Log is read. The latest main-agent Usage
-/// Record sat within 317 KB of the end in every one of 138 recent sessions,
-/// so a window of 1 MB finds it without reading the whole log.
-const TAIL_WINDOW: u64 = 1024 * 1024;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The latest Fusion routing decision, and what has been observed of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FusionRouting {
     id: Option<String>,
     pub pattern: String,
@@ -158,8 +156,13 @@ impl FusionRouting {
     }
 }
 
+/// How many replaced Fusion IDs are kept. A Fusion's events are all written
+/// before the next Turn's decision, so a handful covers a chain of Turns and
+/// keeps the saved state small.
+const MAX_RETIRED: usize = 8;
+
 /// What the Event Log has said about Fusion Routing so far.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FusionState {
     routing: Option<FusionRouting>,
     /// Fusion IDs that were replaced, reset or unsupported: late events for
@@ -168,6 +171,20 @@ pub struct FusionState {
 }
 
 impl FusionState {
+    /// The latest routing decision.
+    pub fn routing(&self) -> Option<&FusionRouting> {
+        self.routing.as_ref()
+    }
+
+    /// Folds the event on `line` into the state, when it is the main agent's.
+    fn read(&mut self, line: &[u8]) {
+        if let Ok(event) = serde_json::from_slice::<FusionEvent>(line)
+            && event.agent_id.is_none()
+        {
+            self.apply(event);
+        }
+    }
+
     /// Folds one event of the main agent into the state.
     fn apply(&mut self, event: FusionEvent) {
         let FusionEvent { kind, data, .. } = event;
@@ -198,9 +215,9 @@ impl FusionState {
             self.retire();
             self.routing = FusionRouting::new(data.fusion_id.as_deref(), data.pattern.as_deref());
             if self.routing.is_none()
-                && let Some(id) = data.fusion_id.clone()
+                && let Some(id) = data.fusion_id
             {
-                self.retired.push(id);
+                self.retire_id(id);
             }
         } else {
             // A decision line can be missing (torn write, unknown shape), so
@@ -269,35 +286,18 @@ impl FusionState {
         if let Some(old) = self.routing.take()
             && let Some(id) = old.id
         {
-            self.retired.push(id);
+            self.retire_id(id);
         }
     }
-}
 
-/// The latest Fusion routing decision in the bounded tail of the Event Log.
-pub fn latest_fusion(dir: &Path) -> Option<FusionRouting> {
-    let tail = read_tail(&dir.join("events.jsonl"), TAIL_WINDOW)?;
-    let mut state = FusionState::default();
-    for line in tail.split(|&b| b == b'\n') {
-        let Ok(line) = std::str::from_utf8(line) else {
-            continue;
-        };
-        if !line.contains("\"session.fusion_")
-            && !line.contains("\"assistant.fusion_phase_completed\"")
-            && !line.contains("\"session.usage_record\"")
-            && !line.contains("\"session.model_change\"")
-            && !line.contains("\"session.auto_mode_resolved\"")
-        {
-            continue;
+    /// Marks Fusion `id` as one that later events must not bring back. Only
+    /// the most recent [`MAX_RETIRED`] are kept.
+    fn retire_id(&mut self, id: String) {
+        if self.retired.len() >= MAX_RETIRED {
+            self.retired.remove(0);
         }
-        let Ok(event) = serde_json::from_str::<FusionEvent>(line) else {
-            continue;
-        };
-        if event.agent_id.is_none() {
-            state.apply(event);
-        }
+        self.retired.push(id);
     }
-    state.routing
 }
 
 #[derive(Deserialize)]
@@ -339,38 +339,209 @@ struct FusionPhase {
     pattern: Option<String>,
 }
 
-/// The latest main-agent Usage Record in the Event Log in `dir`.
-pub fn latest_main_usage(dir: &Path) -> Option<UsageRecord> {
-    latest_main_usage_in(dir, TAIL_WINDOW)
+/// The most one Refresh reads of the Event Log: what the last one left
+/// unread, or the last this many bytes when that is more. Telling why a Step
+/// missed the cache needs the Step before it too, and large tool output or
+/// images between the two can push that one megabytes back.
+const WINDOW: u64 = 4 * 1024 * 1024;
+
+/// How many bytes before a saved offset are hashed, to tell a log that was
+/// rewritten from one that only grew.
+const FINGERPRINT_BYTES: u64 = 256;
+
+/// Raised when the fields of a saved [`Summary`] change meaning, so that
+/// summaries written by an older build are read as absent.
+const VERSION: u32 = 1;
+
+/// What the status line has made of a Session's Event Log so far. One is
+/// saved per Session between Refreshes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    /// `VERSION` when it was written.
+    #[serde(default)]
+    version: u32,
+    /// Where the last Refresh stopped reading: the first byte it has not
+    /// read, which is the start of a line or the end of the log.
+    #[serde(default)]
+    offset: u64,
+    /// Hash of the bytes just before `offset`.
+    #[serde(default)]
+    fingerprint: u64,
+    /// The latest main-agent Usage Record that has a tool count.
+    pub usage: Option<UsageRecord>,
+    /// The main events that ended within the kept window of time, with the
+    /// Step before them.
+    #[serde(default)]
+    pub recent: RecentEvents,
+    #[serde(default)]
+    pub fusion: FusionState,
 }
 
-fn latest_main_usage_in(dir: &Path, window: u64) -> Option<UsageRecord> {
-    let tail = read_tail(&dir.join("events.jsonl"), window)?;
-    tail.rsplit(|&b| b == b'\n')
-        .filter(|line| line.starts_with(USAGE_RECORD_PREFIX))
-        .find_map(main_agent_usage)
-}
-
-/// The main agent's Steps and successful compactions in the tail of the
-/// Event Log in `dir` that ended within `seconds` before `now` (Unix
-/// seconds). A call without tool definitions is a side call (such as one on
-/// a small model), not a Step of the conversation, so it is left out like a
-/// sub-agent's.
-pub fn recent_events(dir: &Path, now: u64, seconds: u64) -> RecentEvents {
-    let mut recent = RecentEvents::default();
-    let Some(tail) = read_tail(&dir.join("events.jsonl"), MAIN_EVENTS_WINDOW) else {
-        return recent;
-    };
-    tail.split(|&b| b == b'\n')
-        .filter_map(|line| match line.starts_with(USAGE_RECORD_PREFIX) {
-            true => main_step(line).map(MainEvent::Step),
-            false if line.starts_with(COMPACTION_PREFIX) => {
-                main_compaction(line).map(MainEvent::Compaction)
+impl Summary {
+    /// Folds one whole line of the Event Log into the summary.
+    fn fold(&mut self, line: &[u8], now: u64, keep_seconds: u64) {
+        match kind(line) {
+            Some("session.usage_record") => {
+                if let Some(usage) = main_agent_usage(line) {
+                    self.usage = Some(usage);
+                }
+                if let Some(step) = main_step(line) {
+                    self.recent.push(MainEvent::Step(step), now, keep_seconds);
+                }
+                self.fusion.read(line);
             }
-            false => None,
-        })
-        .for_each(|event| recent.push(event, now, seconds));
-    recent
+            Some("session.compaction_complete") => {
+                if let Some(done) = main_compaction(line) {
+                    self.recent
+                        .push(MainEvent::Compaction(done), now, keep_seconds);
+                }
+            }
+            Some(event_kind) if is_fusion_routing_event(event_kind) => {
+                self.fusion.read(line);
+            }
+            _ => {}
+        }
+    }
+
+    /// Records that a Refresh stopped reading at `offset`, leaving the rest
+    /// for the next one.
+    fn stopped_at(&mut self, file: &mut File, offset: u64) {
+        if self.offset != offset {
+            self.offset = offset;
+            self.fingerprint = fingerprint(file, offset);
+        }
+    }
+}
+
+/// Path of a Session's saved summary, e.g. `events_<hash>.json`.
+pub fn state_path(session_id: &str) -> PathBuf {
+    state::session_file("events", session_id)
+}
+
+/// Brings the Summary saved at `state_path` up to date with the Event Log in
+/// `dir` and saves it there. Without a `state_path`, or when the saved one
+/// does not match the log, it reads the last [`WINDOW`] bytes into a new one.
+/// `None` when the log cannot be opened.
+///
+/// A Refresh reads only what the log has beyond the point the last one
+/// stopped at. A log that is shorter there, or whose bytes there differ, was
+/// rewritten (a rewind truncates it), so it is read again from its end. Main
+/// events older than `keep_seconds` before `now` (Unix seconds) are left out.
+pub fn read(state_path: Option<&Path>, dir: &Path, now: u64, keep_seconds: u64) -> Option<Summary> {
+    let mut file = File::open(dir.join("events.jsonl")).ok()?;
+    let len = file.metadata().ok()?.len();
+    let saved = state_path
+        .and_then(worker::read_cache::<Summary>)
+        .filter(|saved| saved.version == VERSION);
+    let next = update(saved.clone(), &mut file, len, now, keep_seconds);
+    if saved.as_ref() != Some(&next)
+        && let Some(path) = state_path
+    {
+        worker::write_cache(path, &next);
+    }
+    Some(next)
+}
+
+/// Reads what the log has beyond `saved` into it. Without a `saved` that
+/// matches the log, it reads the log's last [`WINDOW`] bytes into a new one.
+fn update(
+    saved: Option<Summary>,
+    file: &mut File,
+    len: u64,
+    now: u64,
+    keep_seconds: u64,
+) -> Summary {
+    let (mut summary, mut from) = match saved {
+        Some(saved)
+            if saved.offset <= len && fingerprint(file, saved.offset) == saved.fingerprint =>
+        {
+            // More than a window can arrive between two Refreshes of a Session
+            // whose segments were hidden, so never read more than one.
+            let from = saved.offset.max(len.saturating_sub(WINDOW));
+            (saved, from)
+        }
+        _ => (
+            Summary {
+                version: VERSION,
+                ..Default::default()
+            },
+            len.saturating_sub(WINDOW),
+        ),
+    };
+
+    // Begin one byte early: when that byte is a newline, `from` starts a line.
+    let start = from.saturating_sub(1);
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut bytes).is_err() {
+        return summary;
+    }
+    let mut body = bytes.as_slice();
+    if from > 0 {
+        // `from` can sit inside a line. Drop its cut-off beginning, or wait
+        // for the rest of it when nothing whole follows.
+        let Some(line_end) = body.iter().position(|&b| b == b'\n') else {
+            return summary;
+        };
+        body = &body[line_end + 1..];
+        from = start + line_end as u64 + 1;
+    }
+
+    // A last line without its newline is still being written, so it waits
+    // for the next Refresh.
+    let whole = body
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |end| end as u64 + 1);
+    for line in body[..whole as usize].split(|&b| b == b'\n') {
+        summary.fold(line, now, keep_seconds);
+    }
+    summary.recent.expire(now, keep_seconds);
+    summary.stopped_at(file, from + whole);
+    summary
+}
+
+/// Hash of the up to [`FINGERPRINT_BYTES`] before `offset`. A read that
+/// fails hashes fewer bytes, or none, which the next Refresh does not match:
+/// the log is then read again, the safe way to be wrong.
+fn fingerprint(file: &mut File, offset: u64) -> u64 {
+    let count = offset.min(FINGERPRINT_BYTES);
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(offset - count)).is_ok() {
+        let _ = file.take(count).read_to_end(&mut bytes);
+    }
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// An Event Log line that starts with its type field, as Copilot CLI writes
+/// every one.
+const TYPE_FIRST: &[u8] = br#"{"type":""#;
+const QUOTED_TYPE: &[u8] = br#""type":""#;
+
+/// The type of the event on `line`. Copilot CLI writes it as the first field,
+/// which is matched without a search; a line that starts with another field
+/// is read by its first `"type":"` field, wherever that is.
+fn kind(line: &[u8]) -> Option<&str> {
+    let at = if line.starts_with(TYPE_FIRST) {
+        TYPE_FIRST.len() - QUOTED_TYPE.len()
+    } else {
+        line.windows(QUOTED_TYPE.len())
+            .position(|window| window == QUOTED_TYPE)?
+    };
+    let after_type = line[at..].strip_prefix(QUOTED_TYPE)?;
+    std::str::from_utf8(after_type).ok()?.split('"').next()
+}
+
+/// Whether an event of this type can change the Fusion Routing.
+fn is_fusion_routing_event(kind: &str) -> bool {
+    kind.starts_with("session.fusion_")
+        || matches!(
+            kind,
+            "assistant.fusion_phase_completed"
+                | "session.model_change"
+                | "session.auto_mode_resolved"
+        )
 }
 
 fn main_step(line: &[u8]) -> Option<Step> {
@@ -488,28 +659,6 @@ struct CompactionData {
     post_compaction_tokens: Option<u64>,
 }
 
-/// How much of the end of the Event Log `main_events` reads. Telling why a
-/// Step missed the cache needs the Step before it too, and large tool output
-/// or images between the two can push that one megabytes back.
-const MAIN_EVENTS_WINDOW: u64 = 4 * 1024 * 1024;
-
-/// The whole lines in the last `window` bytes of the file at `path`.
-fn read_tail(path: &Path, window: u64) -> Option<Vec<u8>> {
-    let mut file = fs::File::open(path).ok()?;
-    let start = file.metadata().ok()?.len().saturating_sub(window);
-    // Begin one byte early: if that byte is a newline, the first line is whole.
-    let from = start.saturating_sub(1);
-    file.seek(SeekFrom::Start(from)).ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    if from > 0 {
-        // The window starts inside a line, so drop its cut-off beginning.
-        let line_end = bytes.iter().position(|&b| b == b'\n')?;
-        bytes.drain(..=line_end);
-    }
-    Some(bytes)
-}
-
 /// The record on `line`, unless it is a sub-agent's (those carry an
 /// `agentId`, and run with a tool set of their own) or has no tool count.
 fn main_agent_usage(line: &[u8]) -> Option<UsageRecord> {
@@ -543,7 +692,13 @@ struct Usage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::io::Write;
+    use std::thread;
+    use std::time::Duration;
     use tempfile::TempDir;
+
+    // The lines the examples are written with.
 
     /// A main-agent Usage Record line, shaped like Copilot CLI 1.0.98 writes it.
     fn main_record(tool_tokens: u64) -> String {
@@ -559,83 +714,19 @@ mod tests {
         )
     }
 
-    /// A session directory whose `events.jsonl` holds `lines`.
-    fn session_dir(lines: &[String]) -> TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("events.jsonl"), lines.join("\n") + "\n").unwrap();
-        dir
-    }
-
-    #[test]
-    fn test_reads_the_tool_tokens_of_a_main_agent_record() {
-        let dir = session_dir(&[main_record(68_000)]);
-        assert_eq!(
-            latest_main_usage(dir.path()),
-            Some(UsageRecord {
-                tool_tokens: 68_000
-            })
-        );
-    }
-
-    #[test]
-    fn test_ignores_a_later_sub_agent_record() {
-        let dir = session_dir(&[main_record(68_000), sub_agent_record(12_000)]);
-        assert_eq!(
-            latest_main_usage(dir.path()),
-            Some(UsageRecord {
-                tool_tokens: 68_000
-            })
-        );
-    }
-
-    #[test]
-    fn test_the_last_main_agent_record_wins() {
-        let dir = session_dir(&[main_record(9_000), main_record(68_000)]);
-        assert_eq!(
-            latest_main_usage(dir.path()),
-            Some(UsageRecord {
-                tool_tokens: 68_000
-            })
-        );
-    }
-
-    #[test]
-    fn test_skips_a_record_without_a_tool_count() {
-        let no_count = main_record(1).replace(r#""toolTokenCount":1,"#, "");
-        let dir = session_dir(&[main_record(9_000), no_count]);
-        assert_eq!(
-            latest_main_usage(dir.path()),
-            Some(UsageRecord { tool_tokens: 9_000 })
-        );
-    }
-
-    #[test]
-    fn test_skips_a_half_written_last_line() {
-        let half_written = &main_record(68_000)[..60];
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("events.jsonl"),
-            format!("{}\n{half_written}", main_record(9_000)),
+    /// A main-agent Usage Record line with every field a Step is read from,
+    /// which ended at `time` (`HH:MM:SS` on the test day).
+    fn step_line(time: &str, tool_tokens: u64) -> String {
+        format!(
+            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","inputTokens":120000,"cacheReadTokens":100000,"cacheWriteTokens":20000,"duration":5000,"toolTokenCount":{tool_tokens},"availableToolCount":69,"copilotUsage":{{"tokenDetails":[{{"tokenType":"input","tokenCount":20000,"costPerBatch":200000000000,"batchSize":1000000}}]}}}}}},"id":"a1","parentId":"a0","timestamp":"2026-10-18T{time}.000Z"}}"#
         )
-        .unwrap();
-        assert_eq!(
-            latest_main_usage(dir.path()),
-            Some(UsageRecord { tool_tokens: 9_000 })
-        );
     }
 
-    #[test]
-    fn test_no_usage_record_gives_none() {
-        let message = r#"{"type":"assistant.message","data":{"content":"hi"},"id":"c1","timestamp":"2026-10-18T10:00:00.000Z"}"#;
-        let dir = session_dir(&[message.to_string()]);
-        assert_eq!(latest_main_usage(dir.path()), None);
-    }
-
-    #[test]
-    fn test_missing_event_log_gives_none() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(latest_main_usage(dir.path()), None);
-        assert_eq!(latest_main_usage(&dir.path().join("gone")), None);
+    /// A successful compaction line that ended at `time`.
+    fn compaction_line(time: &str) -> String {
+        format!(
+            r#"{{"type":"session.compaction_complete","data":{{"success":true,"preCompactionTokens":164036,"postCompactionTokens":50983}},"timestamp":"2026-10-18T{time}.000Z"}}"#
+        )
     }
 
     /// A line of another event type, `len` bytes of padding long.
@@ -644,61 +735,6 @@ mod tests {
             r#"{{"type":"hook.start","data":{{"pad":"{}"}}}}"#,
             "x".repeat(len)
         )
-    }
-
-    #[test]
-    fn test_ignores_a_record_beyond_the_tail_window() {
-        let dir = session_dir(&[main_record(68_000), filler(2_000)]);
-        assert_eq!(latest_main_usage_in(dir.path(), 1_000), None);
-        assert_eq!(
-            latest_main_usage_in(dir.path(), 10_000),
-            Some(UsageRecord {
-                tool_tokens: 68_000
-            })
-        );
-    }
-
-    #[test]
-    fn test_a_record_cut_by_the_window_start_is_ignored() {
-        let record = main_record(68_000);
-        let dir = session_dir(&[filler(500), record.clone()]);
-        let whole_line = record.len() as u64 + 1;
-        assert_eq!(
-            latest_main_usage_in(dir.path(), whole_line),
-            Some(UsageRecord {
-                tool_tokens: 68_000
-            })
-        );
-        assert_eq!(latest_main_usage_in(dir.path(), whole_line - 1), None);
-    }
-
-    #[test]
-    fn test_reads_about_the_last_megabyte_by_default() {
-        let near = session_dir(&[main_record(68_000), filler(500_000)]);
-        assert_eq!(
-            latest_main_usage(near.path()),
-            Some(UsageRecord {
-                tool_tokens: 68_000
-            })
-        );
-        let far = session_dir(&[main_record(68_000), filler(1_200_000)]);
-        assert_eq!(latest_main_usage(far.path()), None);
-    }
-
-    #[test]
-    fn test_fusion_uses_only_complete_recent_lines_and_skips_partial_writes() {
-        let decision =
-            r#"{"type":"session.fusion_resolved","data":{"fusionId":"f","pattern":"single"}}"#;
-        let outside = session_dir(&[decision.to_string(), filler(1_200_000)]);
-        assert!(latest_fusion(outside.path()).is_none());
-
-        let inside = session_dir(&[
-            filler(1_200_000),
-            decision.to_string(),
-            r#"{"type":"session.fusion_resolved","data":{"fusionId":"partial"#.to_string(),
-        ]);
-        assert_eq!(latest_fusion(inside.path()).unwrap().pattern, "single");
-        assert!(latest_fusion(&inside.path().join("missing")).is_none());
     }
 
     fn resolved(id: &str, pattern: &str) -> String {
@@ -721,68 +757,47 @@ mod tests {
 
     const MODEL_CHANGE: &str = r#"{"type":"session.model_change","data":{}}"#;
 
-    #[test]
-    fn test_late_events_do_not_revive_a_route_hidden_by_an_unsupported_decision() {
-        let dir = session_dir(&[
-            resolved("old", "single"),
-            resolved("new", "unknown"),
-            completed("old", "single"),
-            fusion_usage("old", "single"),
-        ]);
-        assert!(latest_fusion(dir.path()).is_none());
+    // The reader, used the way a Refresh uses it.
+
+    /// A session directory whose `events.jsonl` holds `lines`.
+    fn session_dir(lines: &[String]) -> TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("events.jsonl"), lines.join("\n") + "\n").unwrap();
+        dir
     }
 
-    #[test]
-    fn test_late_events_do_not_revive_a_route_cleared_by_a_reset() {
-        let dir = session_dir(&[
-            resolved("old", "single"),
-            MODEL_CHANGE.to_string(),
-            completed("old", "single"),
-        ]);
-        assert!(latest_fusion(dir.path()).is_none());
+    /// Where the summaries of the session in `dir` are saved between Refreshes.
+    fn saved_at(dir: &Path) -> PathBuf {
+        dir.join("summary.json")
     }
 
-    #[test]
-    fn test_late_events_do_not_revive_a_replaced_route() {
-        let dir = session_dir(&[
-            resolved("old", "single"),
-            resolved("new", "cascade"),
-            completed("old", "single"),
-        ]);
-        let routing = latest_fusion(dir.path()).unwrap();
-        assert_eq!(routing.pattern, "cascade");
-        assert_eq!(routing.final_model, None);
+    /// One Refresh of the session in `dir` at 10:10:00, keeping 90 s of main events.
+    fn refresh(dir: &Path) -> Summary {
+        read(Some(&saved_at(dir)), dir, now(), 90).unwrap()
     }
 
-    #[test]
-    fn test_a_new_fusion_id_replaces_the_route_when_its_decision_line_is_missing() {
-        let usage = session_dir(&[resolved("old", "single"), fusion_usage("new", "cascade")]);
-        let routing = latest_fusion(usage.path()).unwrap();
-        assert_eq!(routing.pattern, "cascade");
-        assert_eq!(
-            routing.observed,
-            vec![("primary".to_string(), "m-new".to_string())]
-        );
-
-        let done = session_dir(&[resolved("old", "single"), completed("new", "critique")]);
-        let routing = latest_fusion(done.path()).unwrap();
-        assert_eq!(routing.pattern, "critique");
-        assert_eq!(routing.final_model.as_deref(), Some("m-new"));
+    /// What one Refresh makes of a session whose Event Log holds exactly `lines`.
+    fn summary_of(lines: &[String]) -> Summary {
+        refresh(session_dir(lines).path())
     }
 
-    /// A main-agent Usage Record line with every field a Step is read from,
-    /// which ended at `time` (`HH:MM:SS` on the test day).
-    fn step_line(time: &str) -> String {
-        format!(
-            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","inputTokens":120000,"cacheReadTokens":100000,"cacheWriteTokens":20000,"duration":5000,"toolTokenCount":12829,"availableToolCount":69,"copilotUsage":{{"tokenDetails":[{{"tokenType":"input","tokenCount":20000,"costPerBatch":200000000000,"batchSize":1000000}}]}}}}}},"id":"a1","parentId":"a0","timestamp":"2026-10-18T{time}.000Z"}}"#
-        )
+    /// Appends `line` to the session's Event Log.
+    fn append(dir: &Path, line: &str) {
+        let mut log = fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join("events.jsonl"))
+            .unwrap();
+        log.write_all(format!("{line}\n").as_bytes()).unwrap();
     }
 
-    /// A successful compaction line that ended at `time`.
-    fn compaction_line(time: &str) -> String {
-        format!(
-            r#"{{"type":"session.compaction_complete","data":{{"success":true,"preCompactionTokens":164036,"postCompactionTokens":50983}},"timestamp":"2026-10-18T{time}.000Z"}}"#
-        )
+    /// The Fusion routing after one Refresh of a session whose Event Log
+    /// holds `lines`.
+    fn routing(lines: &[String]) -> Option<FusionRouting> {
+        summary_of(lines).fusion.routing().cloned()
+    }
+
+    fn usage(tool_tokens: u64) -> Option<UsageRecord> {
+        Some(UsageRecord { tool_tokens })
     }
 
     /// Unix milliseconds of `time` (`HH:MM:SS` on the test day).
@@ -795,9 +810,14 @@ mod tests {
         at("10:10:00") / 1_000
     }
 
-    /// The Step on a record line that ended at `time`.
+    /// The Step on a record line, as the reader folds it.
+    fn event_of(line: &str) -> MainEvent {
+        MainEvent::Step(main_step(line.as_bytes()).unwrap())
+    }
+
+    /// A Step that ended at `time`, with 12,829 tool tokens.
     fn step(time: &str) -> MainEvent {
-        MainEvent::Step(main_step(step_line(time).as_bytes()).unwrap())
+        event_of(&step_line(time, 12_829))
     }
 
     /// The successful compaction that ended at `time`.
@@ -812,6 +832,468 @@ mod tests {
             MainEvent::Compaction(_) => unreachable!("not a Step"),
         }
     }
+
+    // What is read of the Usage Records.
+
+    #[test]
+    fn test_reads_the_tool_tokens_of_a_main_agent_record() {
+        let dir = session_dir(&[main_record(68_000)]);
+        assert_eq!(refresh(dir.path()).usage, usage(68_000));
+    }
+
+    #[test]
+    fn test_ignores_a_later_sub_agent_record() {
+        let dir = session_dir(&[main_record(68_000), sub_agent_record(12_000)]);
+        assert_eq!(refresh(dir.path()).usage, usage(68_000));
+    }
+
+    #[test]
+    fn test_the_last_main_agent_record_wins() {
+        let dir = session_dir(&[main_record(9_000), main_record(68_000)]);
+        assert_eq!(refresh(dir.path()).usage, usage(68_000));
+    }
+
+    #[test]
+    fn test_skips_a_record_without_a_tool_count() {
+        let no_count = main_record(1).replace(r#""toolTokenCount":1,"#, "");
+        let dir = session_dir(&[main_record(9_000), no_count]);
+        assert_eq!(refresh(dir.path()).usage, usage(9_000));
+    }
+
+    #[test]
+    fn test_no_usage_record_gives_none() {
+        let message = r#"{"type":"assistant.message","data":{"content":"hi"},"id":"c1","timestamp":"2026-10-18T10:00:00.000Z"}"#;
+        let summary = summary_of(&[message.to_string()]);
+        assert_eq!(summary.usage, None);
+        assert_eq!(summary.recent, RecentEvents::default());
+    }
+
+    #[test]
+    fn test_an_empty_log_gives_an_empty_summary_until_something_is_appended() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("events.jsonl");
+        fs::write(&log, "").unwrap();
+        let empty = Summary {
+            version: VERSION,
+            ..Default::default()
+        };
+        assert_eq!(refresh(dir.path()), empty);
+
+        append(dir.path(), &main_record(68_000));
+        assert_eq!(refresh(dir.path()), summary_of(&[main_record(68_000)]));
+    }
+
+    #[test]
+    fn test_missing_event_log_gives_none_and_saves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = saved_at(dir.path());
+        assert_eq!(read(Some(&state), dir.path(), now(), 90), None);
+        assert_eq!(
+            read(Some(&state), &dir.path().join("gone"), now(), 90),
+            None
+        );
+        assert!(!state.exists());
+    }
+
+    // The first read, and how much any Refresh reads.
+
+    #[test]
+    fn test_a_first_read_reads_about_the_last_4_mb() {
+        let near = session_dir(&[main_record(68_000), filler(3_900_000)]);
+        assert_eq!(refresh(near.path()).usage, usage(68_000));
+        let far = session_dir(&[main_record(68_000), filler(4_200_000)]);
+        assert_eq!(refresh(far.path()).usage, None);
+    }
+
+    #[test]
+    fn test_a_record_cut_by_the_window_start_is_ignored() {
+        let record = main_record(68_000);
+        let log = |padding: usize| session_dir(&[record.clone(), filler(padding)]);
+        let base = filler(0).len() as u64;
+        // The log is one byte longer than the window: the window starts at
+        // the record, then one byte into it.
+        let whole = log((WINDOW - record.len() as u64 - 2 - base) as usize);
+        assert_eq!(refresh(whole.path()).usage, usage(68_000));
+        let cut = log((WINDOW - record.len() as u64 - 1 - base) as usize);
+        assert_eq!(refresh(cut.path()).usage, None);
+    }
+
+    #[test]
+    fn test_without_a_place_to_save_the_log_is_read_from_its_end_every_time() {
+        let dir = session_dir(&[main_record(9_000)]);
+        assert_eq!(
+            read(None, dir.path(), now(), 90).unwrap().usage,
+            usage(9_000)
+        );
+
+        append(dir.path(), &main_record(68_000));
+        assert_eq!(
+            read(None, dir.path(), now(), 90).unwrap().usage,
+            usage(68_000)
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    // What the saved summary adds.
+
+    #[test]
+    fn test_a_later_refresh_reads_only_what_was_appended() {
+        let dir = session_dir(&[main_record(9_000)]);
+        assert_eq!(refresh(dir.path()).usage, usage(9_000));
+
+        append(dir.path(), &main_record(68_000));
+        let summary = refresh(dir.path());
+
+        assert_eq!(summary.usage, usage(68_000));
+        assert_eq!(
+            summary,
+            summary_of(&[main_record(9_000), main_record(68_000)])
+        );
+    }
+
+    #[test]
+    fn test_a_refresh_without_new_events_rewrites_nothing() {
+        let dir = session_dir(&[step_line("10:09:00", 9_000)]);
+        let state = saved_at(dir.path());
+        let first = refresh(dir.path());
+        let written = fs::metadata(&state).unwrap().modified().unwrap();
+
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(refresh(dir.path()), first);
+
+        assert_eq!(fs::metadata(&state).unwrap().modified().unwrap(), written);
+    }
+
+    #[test]
+    fn test_a_half_written_last_line_waits_for_the_rest_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = step_line("10:09:00", 9_000);
+        let second = step_line("10:09:30", 68_000);
+        let log = dir.path().join("events.jsonl");
+        fs::write(&log, format!("{first}\n{}", &second[..60])).unwrap();
+        assert_eq!(refresh(dir.path()).recent.events, [event_of(&first)]);
+        assert_eq!(refresh(dir.path()).recent.events, [event_of(&first)]);
+
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .unwrap()
+            .write_all(format!("{}\n", &second[60..]).as_bytes())
+            .unwrap();
+
+        assert_eq!(refresh(dir.path()), summary_of(&[first, second]));
+    }
+
+    #[test]
+    fn test_a_step_read_on_an_earlier_refresh_is_the_one_a_later_step_is_compared_with() {
+        let dir = session_dir(&[step_line("10:00:00", 1_000)]);
+        let first = refresh(dir.path());
+        assert_eq!(
+            first.recent.previous.as_ref().map(|step| step.ended_ms),
+            Some(at("10:00:00"))
+        );
+
+        let last = step_line("10:09:30", 2_000);
+        append(dir.path(), &filler(4_200_000));
+        append(dir.path(), &last);
+        let later = refresh(dir.path());
+
+        assert_eq!(
+            later.recent.previous.as_ref().map(|step| step.ended_ms),
+            Some(at("10:00:00"))
+        );
+        assert_eq!(later.recent.events, [event_of(&last)]);
+        // Nothing new: the log is larger than a window, and reading it from
+        // the end again would lose the first Step.
+        assert_eq!(refresh(dir.path()), later);
+    }
+
+    #[test]
+    fn test_more_than_the_window_arriving_at_once_leaves_out_what_came_first() {
+        let first = step_line("10:08:40", 1_000);
+        let last = step_line("10:09:00", 3_000);
+        let dir = session_dir(std::slice::from_ref(&first));
+        assert_eq!(refresh(dir.path()).recent.events, [event_of(&first)]);
+
+        append(dir.path(), &step_line("10:08:45", 2_000));
+        append(dir.path(), &filler(4_200_000));
+        append(dir.path(), &last);
+        let summary = refresh(dir.path());
+
+        assert_eq!(summary.usage, usage(3_000));
+        assert_eq!(summary.recent.previous, None);
+        assert_eq!(summary.recent.events, [event_of(&first), event_of(&last)]);
+    }
+
+    #[test]
+    fn test_events_age_out_of_the_saved_summary_as_time_passes() {
+        let line = step_line("10:09:00", 9_000);
+        let dir = session_dir(std::slice::from_ref(&line));
+        assert_eq!(refresh(dir.path()).recent.events, [event_of(&line)]);
+
+        let later = read(
+            Some(&saved_at(dir.path())),
+            dir.path(),
+            at("10:10:31") / 1_000,
+            90,
+        );
+        let recent = later.unwrap().recent;
+
+        assert_eq!(recent.events, []);
+        assert_eq!(recent.previous, Some(the_step(event_of(&line))));
+    }
+
+    #[test]
+    fn test_a_malformed_line_is_skipped_and_not_read_again() {
+        let torn = r#"{"type":"session.usage_record","data":{"usage""#;
+        let first = step_line("10:09:00", 9_000);
+        let dir = session_dir(&[first.clone(), torn.to_string()]);
+        assert_eq!(refresh(dir.path()).recent.events, [event_of(&first)]);
+
+        let second = step_line("10:09:30", 68_000);
+        append(dir.path(), &second);
+
+        assert_eq!(
+            refresh(dir.path()),
+            summary_of(&[first, torn.to_string(), second])
+        );
+    }
+
+    #[test]
+    fn test_an_event_is_read_however_its_fields_are_ordered() {
+        // Copilot CLI writes `type` first. A line that starts with another
+        // field is still read.
+        let record = r#"{"data":{"usage":{"toolTokenCount":68000}},"type":"session.usage_record"}"#;
+        let compacted = r#"{"timestamp":"2026-10-18T10:09:10.000Z","data":{"success":true,"preCompactionTokens":164036,"postCompactionTokens":50983},"type":"session.compaction_complete"}"#;
+        let decision =
+            r#"{"data":{"fusionId":"f","pattern":"single"},"type":"session.fusion_resolved"}"#;
+        let lines = [record, compacted, decision].map(str::to_string);
+        let summary = summary_of(&lines);
+
+        assert_eq!(summary.usage, usage(68_000));
+        assert_eq!(summary.recent.events, [compaction("10:09:10")]);
+        assert_eq!(
+            summary.fusion.routing().map(|route| route.pattern.as_str()),
+            Some("single")
+        );
+    }
+
+    #[test]
+    fn test_an_unknown_event_type_is_skipped() {
+        let line = step_line("10:09:00", 9_000);
+        let dir = session_dir(&[filler(10), line.clone(), filler(10)]);
+        let summary = refresh(dir.path());
+
+        assert_eq!(summary.usage, usage(9_000));
+        assert_eq!(summary.recent.events, [event_of(&line)]);
+    }
+
+    // A log that was rewritten.
+
+    #[test]
+    fn test_a_rewritten_log_that_grew_past_the_stopped_at_offset_is_read_again() {
+        let first = step_line("10:00:00", 1_000);
+        let second = step_line("10:09:00", 2_000);
+        let dir = session_dir(&[first.clone(), second.clone()]);
+        assert_eq!(refresh(dir.path()).recent.events, [event_of(&second)]);
+
+        // A rewind replaced the last Step, and more followed it than the log
+        // held before.
+        let replaced = format!(
+            r#"{},"pad":"{}"}}"#,
+            step_line("10:09:30", 3_000).trim_end_matches('}'),
+            "x".repeat(400)
+        );
+        fs::write(
+            dir.path().join("events.jsonl"),
+            format!("{first}\n{replaced}\n"),
+        )
+        .unwrap();
+        let summary = refresh(dir.path());
+
+        assert_eq!(summary.usage, usage(3_000));
+        assert_eq!(summary.recent.events, [event_of(&replaced)]);
+    }
+
+    #[test]
+    fn test_a_log_shorter_than_where_the_last_refresh_stopped_is_read_again() {
+        let first = step_line("10:00:00", 1_000);
+        let dir = session_dir(&[first, step_line("10:09:00", 2_000)]);
+        refresh(dir.path());
+
+        let kept = step_line("10:09:30", 3_000);
+        fs::write(dir.path().join("events.jsonl"), format!("{kept}\n")).unwrap();
+
+        assert_eq!(refresh(dir.path()), summary_of(&[kept]));
+    }
+
+    // A saved summary that cannot be used.
+
+    #[test]
+    fn test_a_saved_summary_from_another_version_is_not_trusted() {
+        let dir = session_dir(&[step_line("10:09:00", 9_000)]);
+        let state = saved_at(dir.path());
+        let mut saved = serde_json::to_value(refresh(dir.path())).unwrap();
+        saved["version"] = 99.into();
+        saved["usage"] = serde_json::json!({ "tool_tokens": 1 });
+        fs::write(&state, saved.to_string()).unwrap();
+
+        assert_eq!(refresh(dir.path()).usage, usage(9_000));
+    }
+
+    #[test]
+    fn test_an_unreadable_saved_summary_is_started_over() {
+        let dir = session_dir(&[step_line("10:09:00", 9_000)]);
+        fs::write(saved_at(dir.path()), "not json").unwrap();
+
+        assert_eq!(
+            refresh(dir.path()),
+            summary_of(&[step_line("10:09:00", 9_000)])
+        );
+    }
+
+    #[test]
+    fn test_a_summary_that_cannot_be_saved_still_comes_back() {
+        let dir = session_dir(&[main_record(68_000)]);
+        // Nothing can be renamed onto a directory.
+        let state = saved_at(dir.path());
+        fs::create_dir(&state).unwrap();
+
+        assert_eq!(
+            read(Some(&state), dir.path(), now(), 90).unwrap().usage,
+            usage(68_000)
+        );
+    }
+
+    // Fusion Routing.
+
+    #[test]
+    fn test_fusion_uses_only_complete_recent_lines_and_skips_partial_writes() {
+        let decision = resolved("f", "single");
+        // The decision is further back than one window.
+        assert!(routing(&[decision.clone(), filler(4_200_000)]).is_none());
+
+        // The window starts inside the filler, and the last line is half written.
+        let inside = [
+            filler(4_200_000),
+            decision,
+            r#"{"type":"session.fusion_resolved","data":{"fusionId":"partial"#.to_string(),
+        ];
+        assert_eq!(routing(&inside).unwrap().pattern, "single");
+    }
+
+    #[test]
+    fn test_late_events_do_not_revive_a_route_hidden_by_an_unsupported_decision() {
+        assert!(
+            routing(&[
+                resolved("old", "single"),
+                resolved("new", "unknown"),
+                completed("old", "single"),
+                fusion_usage("old", "single"),
+            ])
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn test_late_events_do_not_revive_a_route_cleared_by_a_reset() {
+        assert!(
+            routing(&[
+                resolved("old", "single"),
+                MODEL_CHANGE.to_string(),
+                completed("old", "single"),
+            ])
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn test_late_events_do_not_revive_a_replaced_route() {
+        let route = routing(&[
+            resolved("old", "single"),
+            resolved("new", "cascade"),
+            completed("old", "single"),
+        ])
+        .unwrap();
+
+        assert_eq!(route.pattern, "cascade");
+        assert_eq!(route.final_model, None);
+    }
+
+    #[test]
+    fn test_a_new_fusion_id_replaces_the_route_when_its_decision_line_is_missing() {
+        let observed =
+            routing(&[resolved("old", "single"), fusion_usage("new", "cascade")]).unwrap();
+        assert_eq!(observed.pattern, "cascade");
+        assert_eq!(
+            observed.observed,
+            vec![("primary".to_string(), "m-new".to_string())]
+        );
+
+        let done = routing(&[resolved("old", "single"), completed("new", "critique")]).unwrap();
+        assert_eq!(done.pattern, "critique");
+        assert_eq!(done.final_model.as_deref(), Some("m-new"));
+    }
+
+    #[test]
+    fn test_a_routing_is_kept_however_much_is_appended_after_it() {
+        let dir = session_dir(&[
+            resolved("current", "critique"),
+            fusion_usage("current", "critique"),
+        ]);
+        let first = refresh(dir.path()).fusion.routing().cloned().unwrap();
+        assert_eq!(first.pattern, "critique");
+
+        append(dir.path(), &filler(4_200_000));
+
+        assert_eq!(refresh(dir.path()).fusion.routing(), Some(&first));
+    }
+
+    #[test]
+    fn test_routing_folded_one_refresh_at_a_time_matches_one_read() {
+        let dir = session_dir(&[resolved("old", "single")]);
+        assert_eq!(
+            refresh(dir.path()).fusion.routing().unwrap().pattern,
+            "single"
+        );
+
+        append(dir.path(), &resolved("new", "cascade"));
+        append(dir.path(), &completed("old", "single"));
+        let summary = refresh(dir.path());
+
+        assert_eq!(
+            summary.fusion.routing().unwrap().pattern,
+            "cascade",
+            "a late event must not revive a replaced route"
+        );
+        assert_eq!(
+            summary,
+            summary_of(&[
+                resolved("old", "single"),
+                resolved("new", "cascade"),
+                completed("old", "single"),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_only_the_most_recently_retired_fusion_ids_are_remembered() {
+        let mut lines = vec![resolved("fusion-0", "single")];
+        for n in 1..=MAX_RETIRED + 2 {
+            lines.push(resolved(&format!("fusion-{n}"), "single"));
+        }
+
+        let retired = summary_of(&lines).fusion.retired;
+
+        // Decisions fusion-1 to fusion-10 each retired the one before, so the
+        // last eight of fusion-0 to fusion-9 are kept.
+        let expected: Vec<String> = (2..=MAX_RETIRED + 1)
+            .map(|n| format!("fusion-{n}"))
+            .collect();
+        assert_eq!(retired, expected);
+    }
+
+    // The kept window of main events.
 
     #[test]
     fn test_an_event_is_kept_until_it_is_older_than_the_window() {

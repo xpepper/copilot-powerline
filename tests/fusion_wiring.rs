@@ -1,8 +1,9 @@
 mod common;
 
-use common::{PLAIN, Sandbox, assert_shows};
+use common::{PLAIN, Sandbox, append_event, assert_shows};
 use serde_json::{Value, json};
 use std::fs;
+use std::path::{Path, PathBuf};
 
 const LISTED: &str = "segments = [\"tokens\", \"fusion\"]\n";
 
@@ -28,12 +29,16 @@ fn refresh(sandbox: &Sandbox, events: &[Value]) -> String {
     refresh_as(sandbox, events, "auto")
 }
 
-fn refresh_as(sandbox: &Sandbox, events: &[Value], model: &str) -> String {
+/// The session directory whose Event Log the refreshes read.
+fn session_dir(sandbox: &Sandbox) -> PathBuf {
     let dir = sandbox.copilot_dir().join("session-state/wiring");
     fs::create_dir_all(&dir).unwrap();
-    let lines: Vec<_> = events.iter().map(Value::to_string).collect();
-    fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
-    let payload = json!({
+    dir
+}
+
+/// A refresh payload for the session in `dir`, on `model`.
+fn payload(dir: &Path, model: &str) -> String {
+    json!({
         "session_id": "wiring",
         "transcript_path": dir,
         "model": {"id": model, "display_name": "Copilot Fusion"},
@@ -42,8 +47,15 @@ fn refresh_as(sandbox: &Sandbox, events: &[Value], model: &str) -> String {
             "displayed_context_limit": 200000,
             "current_context_used_percentage": 29
         }
-    });
-    sandbox.refresh(&payload.to_string(), &PLAIN)
+    })
+    .to_string()
+}
+
+fn refresh_as(sandbox: &Sandbox, events: &[Value], model: &str) -> String {
+    let dir = session_dir(sandbox);
+    let lines: Vec<_> = events.iter().map(Value::to_string).collect();
+    fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
+    sandbox.refresh(&payload(&dir, model), &PLAIN)
 }
 
 #[test]
@@ -244,6 +256,29 @@ fn test_recent_usage_and_completion_work_without_an_older_routing_plan() {
     );
     let line = refresh(&sandbox, &[completed]);
     assert_shows(&line, "Fusion: single: final=actual-solver (completed)");
+}
+
+#[test]
+fn test_a_routing_is_kept_however_much_is_logged_after_it() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(LISTED);
+    let usage = event(
+        "session.usage_record",
+        json!({"usage": {
+            "model": "actual-solver",
+            "fusion": {"fusionId": "current", "pattern": "critique", "phaseKind": "draft"}
+        }}),
+    );
+    let line = refresh(&sandbox, &[resolved("current", "critique"), usage]);
+    let shown = "Fusion: critique: draft=actual-solver (observed)";
+    assert_shows(&line, shown);
+
+    // More than one read of the Event Log covers, none of it about Fusion.
+    let unrelated = event("hook.start", json!({"pad": "x".repeat(2_000_000)}));
+    let dir = session_dir(&sandbox);
+    append_event(&dir, &unrelated.to_string());
+    let line = sandbox.refresh(&payload(&dir, "auto"), &PLAIN);
+    assert_shows(&line, shown);
 }
 
 #[test]

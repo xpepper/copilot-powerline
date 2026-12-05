@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{PLAIN, Sandbox, assert_shows};
+use common::{PLAIN, Sandbox, append_event, assert_shows};
 use std::fs;
 use std::path::PathBuf;
 
@@ -99,4 +99,76 @@ fn test_hides_quietly_without_an_event_log() {
 
     assert_shows(&line, "Tokens:");
     assert!(!line.contains("Tools:"), "unexpected Tools in {line:?}");
+}
+
+#[test]
+fn test_the_next_refresh_reads_what_was_appended_to_the_event_log() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(LISTED);
+    let dir = session_dir(&sandbox, Some(68_000));
+
+    let line = sandbox.refresh(&payload(Some(&dir)), &PLAIN);
+
+    assert_shows(&line, "Tools: 68k (34%)");
+    assert_eq!(
+        sandbox.state_files("events_").len(),
+        1,
+        "the session's summary is kept between Refreshes"
+    );
+
+    append_event(&dir, &usage_record(9_000));
+    let line = sandbox.refresh(&payload(Some(&dir)), &PLAIN);
+    assert_shows(&line, "Tools: 9.0k (5%)");
+}
+
+#[test]
+fn test_reads_the_event_log_again_when_it_was_rewritten() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(LISTED);
+    let dir = session_dir(&sandbox, Some(68_000));
+    sandbox.refresh(&payload(Some(&dir)), &PLAIN);
+
+    // A rewind replaced the log with a shorter one.
+    fs::write(
+        dir.join("events.jsonl"),
+        format!("{}\n", usage_record(9_000)),
+    )
+    .unwrap();
+    let line = sandbox.refresh(&payload(Some(&dir)), &PLAIN);
+
+    assert_shows(&line, "Tools: 9.0k (5%)");
+}
+
+#[test]
+fn test_no_summary_is_kept_unless_an_event_segment_is_listed() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config("segments = [\"tokens\"]\n");
+    let dir = session_dir(&sandbox, Some(68_000));
+
+    sandbox.refresh(&payload(Some(&dir)), &PLAIN);
+
+    let kept = sandbox.state_files("events_");
+    assert!(kept.is_empty(), "unexpected summaries: {kept:?}");
+}
+
+#[test]
+fn test_reads_the_event_log_without_a_session_id() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(LISTED);
+    let dir = session_dir(&sandbox, Some(68_000));
+    let without_id = serde_json::json!({
+        "transcript_path": dir,
+        "context_window": {
+            "current_context_tokens": 140000,
+            "displayed_context_limit": 200000,
+            "current_context_used_percentage": 70
+        },
+        "ai_used": { "total_nano_aiu": 0 }
+    });
+
+    let line = sandbox.refresh(&without_id.to_string(), &PLAIN);
+
+    assert_shows(&line, "Tools: 68k (34%)");
+    let kept = sandbox.state_files("events_");
+    assert!(kept.is_empty(), "nothing names the summaries by: {kept:?}");
 }

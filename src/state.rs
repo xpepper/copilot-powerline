@@ -14,7 +14,15 @@ use std::time::{Duration, SystemTime};
 /// else in the state directory (the `mode` override, the prune marker) is
 /// never touched. `session_file` and `branch_file` assert their kind is listed
 /// here.
-const PRUNABLE_KINDS: [&str; 6] = ["spend", "cache", "idle", "month", "pr", "branch_size"];
+const PRUNABLE_KINDS: [&str; 7] = [
+    "spend",
+    "cache",
+    "idle",
+    "month",
+    "pr",
+    "branch_size",
+    "events",
+];
 
 /// A session idle longer than this loses its snapshots; resuming it only
 /// re-creates the baselines (idle time restarts from zero).
@@ -249,6 +257,7 @@ mod tests {
             "pr_0123456789abcdef.json",
             "pr_0123456789abcdef.lock",
             "pr_0123456789abcdef.lock.reclaim",
+            "events_0123456789abcdef.json",
             "spend_0123456789abcdef.tmp.4242",
         ]
         .iter()
@@ -381,6 +390,7 @@ mod tests {
             crate::month_spend::snapshot_path("s"),
             crate::github::get_cache_file_path(Path::new("repo"), "branch"),
             crate::branch_size::cache_path(Path::new("repo"), "branch"),
+            crate::events::state_path("s"),
         ]
         .map(|path| path.file_name().unwrap().to_string_lossy().into_owned());
 

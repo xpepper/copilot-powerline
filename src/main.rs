@@ -301,44 +301,51 @@ fn main() {
         None
     };
 
-    let tool_usage = if tool_overhead::is_visible(&segments, &config.tool_overhead) {
-        input
-            .transcript_path
-            .as_deref()
-            .and_then(|dir| events::latest_main_usage(Path::new(dir)))
-    } else {
-        None
-    };
-
-    let recent_flash = if flash_segment::is_visible(&segments, &config.flash)
+    // One read of the session's Event Log serves every segment that needs it.
+    let fusion_wanted = config.fusion.enabled
+        && segments::is_listed(&segments, fusion::NAME)
+        && matches!(
+            input.model.as_ref().and_then(|model| model.id.as_deref()),
+            Some("auto" | "hydrafusion" | "hydrafusion-max")
+        );
+    let now = github::current_timestamp();
+    let state_path = input.session_id.as_deref().map(events::state_path);
+    let event_log = if (tool_overhead::is_visible(&segments, &config.tool_overhead)
+        || flash_segment::is_visible(&segments, &config.flash)
+        || fusion_wanted)
         && let Some(dir) = input.transcript_path.as_deref()
     {
-        let now = github::current_timestamp();
-        flash::current(
-            &events::recent_events(Path::new(dir), now, config.flash.visible_seconds),
+        events::read(
+            state_path.as_deref(),
+            Path::new(dir),
             now,
-            flash::Rule {
-                min_tokens: config.flash.min_tokens,
-                visible_seconds: config.flash.visible_seconds,
-            },
+            config.flash.visible_seconds,
         )
     } else {
         None
     };
 
-    let fusion_routing = if config.fusion.enabled
-        && segments::is_listed(&segments, fusion::NAME)
-        && matches!(
-            input.model.as_ref().and_then(|model| model.id.as_deref()),
-            Some("auto" | "hydrafusion" | "hydrafusion-max")
-        ) {
-        input
-            .transcript_path
-            .as_deref()
-            .and_then(|dir| events::latest_fusion(Path::new(dir)))
+    let tool_usage = event_log.as_ref().and_then(|log| log.usage);
+
+    let recent_flash = if flash_segment::is_visible(&segments, &config.flash) {
+        event_log.as_ref().and_then(|log| {
+            flash::current(
+                &log.recent,
+                now,
+                flash::Rule {
+                    min_tokens: config.flash.min_tokens,
+                    visible_seconds: config.flash.visible_seconds,
+                },
+            )
+        })
     } else {
         None
     };
+
+    let fusion_routing = event_log
+        .as_ref()
+        .filter(|_| fusion_wanted)
+        .and_then(|log| log.fusion.routing());
 
     if let Some(log_path) = payload_log::path_from_env() {
         payload_log::append(
@@ -451,12 +458,9 @@ fn main() {
                 }
             }
             fusion::NAME => {
-                if let Some(s) = render_fusion_segment(
-                    fusion_routing.as_ref(),
-                    &config.fusion,
-                    config.icon_set,
-                    &palette,
-                ) {
+                if let Some(s) =
+                    render_fusion_segment(fusion_routing, &config.fusion, config.icon_set, &palette)
+                {
                     rendered_segments.push(s);
                 }
             }

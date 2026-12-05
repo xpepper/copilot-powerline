@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{PLAIN, Sandbox, assert_shows};
+use common::{PLAIN, Sandbox, append_event, assert_shows};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -117,19 +117,44 @@ fn compaction(success: bool, time: &str) -> String {
     )
 }
 
+/// A session with an Event Log, to add to between Refreshes.
+struct Session {
+    sandbox: Sandbox,
+    dir: PathBuf,
+}
+
+impl Session {
+    /// A session whose Event Log starts with `lines`.
+    fn new(config: &str, lines: &[String]) -> Self {
+        let sandbox = Sandbox::new();
+        sandbox.write_config(config);
+        let dir: PathBuf = sandbox.copilot_dir().join("session-state").join("wiring");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
+        Self { sandbox, dir }
+    }
+
+    fn refresh(&self) -> String {
+        let payload = json!({
+            "session_id": "wiring",
+            "transcript_path": self.dir,
+            "context_window": {"current_context_tokens": 140000, "displayed_context_limit": 200000},
+        });
+        self.sandbox.refresh(&payload.to_string(), &PLAIN)
+    }
+
+    /// Refreshes once more, after `lines` were appended to the Event Log.
+    fn refresh_after(&self, lines: &[String]) -> String {
+        for line in lines {
+            append_event(&self.dir, line);
+        }
+        self.refresh()
+    }
+}
+
 /// Refreshes once with `config` and an event log holding `lines`.
 fn refresh(config: &str, lines: &[String]) -> String {
-    let sandbox = Sandbox::new();
-    sandbox.write_config(config);
-    let dir: PathBuf = sandbox.copilot_dir().join("session-state").join("wiring");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
-    let payload = json!({
-        "session_id": "wiring",
-        "transcript_path": dir,
-        "context_window": {"current_context_tokens": 140000, "displayed_context_limit": 200000},
-    });
-    sandbox.refresh(&payload.to_string(), &PLAIN)
+    Session::new(config, lines).refresh()
 }
 
 #[track_caller]
@@ -144,20 +169,48 @@ fn assert_quiet(config: &str, lines: &[String]) {
     assert!(!line.contains("Flash:"), "unexpected Flash in {line:?}");
 }
 
+/// A step one minute after `PREVIOUS`'s cache expired, at 10:08.
+const AFTER_EXPIRY: Step = Step {
+    start: "10:08:00",
+    end: "10:08:10",
+    read: 0,
+    write: 159_295,
+    fresh: 3,
+    ..NEXT
+};
+
 #[test]
 fn test_prompt_after_the_cache_expired() {
-    let late = Step {
-        start: "10:08:00",
-        end: "10:08:10",
-        read: 0,
-        write: 159_295,
-        fresh: 3,
-        ..NEXT
-    };
     assert_flashes(
-        &[PREVIOUS.line(), late.line()],
+        &[PREVIOUS.line(), AFTER_EXPIRY.line()],
         "Flash: wrote 159k · $0.40 · idle 8m",
     );
+}
+
+#[test]
+fn test_the_next_refresh_reads_what_was_appended() {
+    let session = Session::new(LISTED, &[PREVIOUS.line()]);
+    let first = session.refresh();
+    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
+
+    let next = session.refresh_after(&[AFTER_EXPIRY.line()]);
+    assert_shows(&next, "Flash: wrote 159k · $0.40 · idle 8m");
+}
+
+#[test]
+fn test_the_cause_survives_more_output_than_one_refresh_reads() {
+    let session = Session::new(LISTED, &[PREVIOUS.line()]);
+    let first = session.refresh();
+    let output = event(
+        "tool.execution_complete",
+        json!({"result": "x".repeat(5 << 20)}),
+        "10:00:30",
+    );
+    let _ = session.refresh_after(&[output]);
+
+    let next = session.refresh_after(&[AFTER_EXPIRY.line()]);
+    assert_shows(&next, "Flash: wrote 159k · $0.40 · idle 8m");
+    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
 }
 
 #[test]

@@ -40,6 +40,16 @@ pub fn payload(session_id: &str, session_nano_aiu: u64) -> String {
     )
 }
 
+/// Appends `line` to the Event Log in the session directory `dir`, as
+/// Copilot CLI does between two Refreshes.
+pub fn append_event(dir: &Path, line: &str) {
+    let mut log = fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("events.jsonl"))
+        .unwrap();
+    log.write_all(format!("{line}\n").as_bytes()).unwrap();
+}
+
 pub struct Sandbox {
     home: TempDir,
 }
