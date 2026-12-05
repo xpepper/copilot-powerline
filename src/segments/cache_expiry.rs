@@ -123,10 +123,10 @@ mod tests {
     fn test_cold_from_the_moment_of_expiry() {
         let cfg = CacheExpiryConfig::default();
         let at_now = Some(NOW * 1_000);
-        let just_before = Some(NOW * 1_000 + 1);
+        let a_moment_later = Some(NOW * 1_000 + 1);
         assert!(render(&ctx_with(92_000), Some(300), at_now, &cfg).is_some());
         assert_eq!(
-            render(&ctx_with(92_000), Some(300), just_before, &cfg),
+            render(&ctx_with(92_000), Some(300), a_moment_later, &cfg),
             None
         );
     }

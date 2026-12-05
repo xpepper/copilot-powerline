@@ -88,7 +88,7 @@ enabled = true           # Enable cumulative session tokens segment (default: tr
 
 [cache_expiry]
 enabled = true           # Enable the long-break reminder (default: true); needs `refreshInterval` in Copilot's statusLine settings
-idle_seconds = 1800      # Deprecated and ignored: the reminder follows the cache expiry Copilot reports (default: 1800)
+idle_seconds = 1800      # Deprecated and ignored: the reminder follows the expiry time Copilot reports (default: 1800)
 min_tokens = 50000       # Stay quiet for contexts smaller than this (default: 50000)
 show_tokens = false      # Also show the context size, e.g. "· 92k context" (default: false)
 

@@ -444,8 +444,9 @@ pub struct CacheExpiryConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
     pub prefix: Option<String>,
-    /// Deprecated: still parsed so older configs load, but no longer read.
-    /// The reminder follows the cache expiry Copilot reports instead.
+    /// Deprecated and no longer read: the reminder follows the expiry time
+    /// that Copilot reports. Kept as a known key until it is removed, so the
+    /// example config may still list it.
     #[serde(default = "default_cache_expiry_idle_seconds")]
     pub idle_seconds: u64,
     /// Stay quiet below this context size, where re-reading it costs little.

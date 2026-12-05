@@ -1,12 +1,12 @@
 //! Runs the built binary against a throwaway `HOME` with a session event log,
-//! and checks that the long-break reminder (`cache_expiry`) follows the cache
-//! expiry Copilot reported for the latest main-agent Step. The unit tests in
+//! and checks that the long-break reminder (`cache_expiry`) follows the
+//! expiry time Copilot reported for the latest main-agent Step. The unit tests in
 //! `src/segments/cache_expiry.rs` cover the rendering and the token floor.
 
 mod common;
 
 use common::{PLAIN, Sandbox, Session, assert_shows, session_dir, session_payload};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// Lists only `cache_expiry` among the Event Log's consumers.
 const LISTED: &str = "segments = [\"tokens\", \"cache_expiry\"]\n";
@@ -48,20 +48,20 @@ fn warm_step() -> String {
     step("10:00:00", Some("10:05:00")).replace(&at("10:05:00"), &far_future())
 }
 
-/// Refreshes once with `config` and an Event Log holding `lines`, the
-/// session's context and token totals large enough for the reminder.
+/// Payload fields with the context and token totals large enough for the
+/// reminder.
+fn large_context() -> Value {
+    json!({"context_window": {
+        "current_context_tokens": 140000,
+        "displayed_context_limit": 200000,
+        "total_input_tokens": 140000,
+        "total_output_tokens": 600,
+    }})
+}
+
+/// Refreshes once with `config` and an Event Log holding `lines`.
 fn refresh(config: &str, lines: &[String]) -> String {
-    Session::new(
-        config,
-        lines,
-        json!({"context_window": {
-            "current_context_tokens": 140000,
-            "displayed_context_limit": 200000,
-            "total_input_tokens": 140000,
-            "total_output_tokens": 600,
-        }}),
-    )
-    .refresh()
+    Session::new(config, lines, large_context()).refresh()
 }
 
 #[track_caller]
@@ -120,14 +120,7 @@ fn test_quiet_without_an_event_log() {
     let sandbox = Sandbox::new();
     sandbox.write_config(LISTED);
     let dir = session_dir(&sandbox);
-    let mut payload = session_payload(
-        &dir,
-        json!({"context_window": {
-            "current_context_tokens": 140000,
-            "displayed_context_limit": 200000,
-            "total_input_tokens": 140000,
-        }}),
-    );
+    let mut payload = session_payload(&dir, large_context());
     payload.as_object_mut().unwrap().remove("transcript_path");
     assert_quiet(&sandbox.refresh(&payload.to_string(), &PLAIN));
 }

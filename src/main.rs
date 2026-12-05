@@ -342,7 +342,7 @@ fn main() {
         None
     };
 
-    // Only main-agent Steps are kept: a sub-agent's call does not refresh the
+    // Only main-agent Steps are kept: a sub-agent's Step does not refresh the
     // main prompt cache.
     let cache_expires_ms = event_log
         .as_ref()
