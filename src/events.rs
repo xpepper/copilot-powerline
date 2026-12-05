@@ -118,6 +118,7 @@ impl RecentEvents {
 /// so a window of 1 MB finds it without reading the whole log.
 const TAIL_WINDOW: u64 = 1024 * 1024;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FusionRouting {
     id: Option<String>,
     pub pattern: String,
@@ -157,48 +158,35 @@ impl FusionRouting {
     }
 }
 
-/// The latest Fusion routing decision in the bounded tail of the Event Log.
-pub fn latest_fusion(dir: &Path) -> Option<FusionRouting> {
-    let tail = read_tail(&dir.join("events.jsonl"), TAIL_WINDOW)?;
-    let mut routing: Option<FusionRouting> = None;
-    // Fusion IDs that were replaced, reset or unsupported: late events for
-    // them must not bring their routing back.
-    let mut retired: Vec<String> = Vec::new();
-    for line in tail.split(|&b| b == b'\n') {
-        let Ok(line) = std::str::from_utf8(line) else {
-            continue;
-        };
-        if !line.contains("\"session.fusion_")
-            && !line.contains("\"assistant.fusion_phase_completed\"")
-            && !line.contains("\"session.usage_record\"")
-            && !line.contains("\"session.model_change\"")
-            && !line.contains("\"session.auto_mode_resolved\"")
-        {
-            continue;
-        }
-        let Ok(event) = serde_json::from_str::<FusionEvent>(line) else {
-            continue;
-        };
-        if event.agent_id.is_some() {
-            continue;
-        }
-        let data = event.data;
-        if event.kind == "session.auto_mode_resolved" {
-            retire(&mut routing, &mut retired);
-            routing = FusionRouting::auto(data.chosen_model);
-        } else if event.kind == "session.model_change"
-            || (event.kind == "session.usage_record"
+/// What the Event Log has said about Fusion Routing so far.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FusionState {
+    routing: Option<FusionRouting>,
+    /// Fusion IDs that were replaced, reset or unsupported: late events for
+    /// them must not bring their routing back.
+    retired: Vec<String>,
+}
+
+impl FusionState {
+    /// Folds one event of the main agent into the state.
+    fn apply(&mut self, event: FusionEvent) {
+        let FusionEvent { kind, data, .. } = event;
+        if kind == "session.auto_mode_resolved" {
+            self.retire();
+            self.routing = FusionRouting::auto(data.chosen_model);
+        } else if kind == "session.model_change"
+            || (kind == "session.usage_record"
                 && data
                     .usage
                     .as_ref()
                     .is_none_or(|usage| usage.fusion.is_none()))
         {
-            retire(&mut routing, &mut retired);
+            self.retire();
             if let Some(usage) = data.usage
                 && usage.is_auto == Some(true)
             {
                 // Usage observes the model, so it is not also kept as selected.
-                routing = FusionRouting::auto(usage.model).map(|mut current| {
+                self.routing = FusionRouting::auto(usage.model).map(|mut current| {
                     let selected = current.selected_model.take();
                     current
                         .observed
@@ -206,18 +194,18 @@ pub fn latest_fusion(dir: &Path) -> Option<FusionRouting> {
                     current
                 });
             }
-        } else if event.kind == "session.fusion_resolved" {
-            retire(&mut routing, &mut retired);
-            routing = FusionRouting::new(data.fusion_id.as_deref(), data.pattern.as_deref());
-            if routing.is_none()
+        } else if kind == "session.fusion_resolved" {
+            self.retire();
+            self.routing = FusionRouting::new(data.fusion_id.as_deref(), data.pattern.as_deref());
+            if self.routing.is_none()
                 && let Some(id) = data.fusion_id.clone()
             {
-                retired.push(id);
+                self.retired.push(id);
             }
         } else {
             // A decision line can be missing (torn write, unknown shape), so
             // a completion or usage line for an unseen Fusion starts its own.
-            let started = match event.kind.as_str() {
+            let started = match kind.as_str() {
                 "session.fusion_completed" => {
                     FusionRouting::new(data.fusion_id.as_deref(), data.pattern.as_deref())
                 }
@@ -231,19 +219,23 @@ pub fn latest_fusion(dir: &Path) -> Option<FusionRouting> {
                 _ => None,
             };
             if let Some(started) = started
-                && routing
+                && self
+                    .routing
                     .as_ref()
                     .is_none_or(|current| current.id != started.id)
-                && !started.id.as_ref().is_some_and(|id| retired.contains(id))
+                && !started
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| self.retired.contains(id))
             {
-                retire(&mut routing, &mut retired);
-                routing = Some(started);
+                self.retire();
+                self.routing = Some(started);
             }
-            let Some(current) = routing.as_mut() else {
-                continue;
+            let Some(current) = self.routing.as_mut() else {
+                return;
             };
             if data.fusion_id.is_some() && data.fusion_id == current.id {
-                match event.kind.as_str() {
+                match kind.as_str() {
                     "session.fusion_handoff" => current.handoff_model = data.target_model,
                     "session.fusion_completed" => {
                         current.final_model = data.final_source_model;
@@ -252,7 +244,7 @@ pub fn latest_fusion(dir: &Path) -> Option<FusionRouting> {
                     _ => {}
                 }
             }
-            let observation = match event.kind.as_str() {
+            let observation = match kind.as_str() {
                 "assistant.fusion_phase_completed" => {
                     Some((data.fusion_id, data.phase_kind, data.model))
                 }
@@ -270,15 +262,42 @@ pub fn latest_fusion(dir: &Path) -> Option<FusionRouting> {
             }
         }
     }
-    routing
+
+    /// Forgets the current routing, and marks its Fusion as one that later
+    /// events must not bring back.
+    fn retire(&mut self) {
+        if let Some(old) = self.routing.take()
+            && let Some(id) = old.id
+        {
+            self.retired.push(id);
+        }
+    }
 }
 
-fn retire(routing: &mut Option<FusionRouting>, retired: &mut Vec<String>) {
-    if let Some(old) = routing.take()
-        && let Some(id) = old.id
-    {
-        retired.push(id);
+/// The latest Fusion routing decision in the bounded tail of the Event Log.
+pub fn latest_fusion(dir: &Path) -> Option<FusionRouting> {
+    let tail = read_tail(&dir.join("events.jsonl"), TAIL_WINDOW)?;
+    let mut state = FusionState::default();
+    for line in tail.split(|&b| b == b'\n') {
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        if !line.contains("\"session.fusion_")
+            && !line.contains("\"assistant.fusion_phase_completed\"")
+            && !line.contains("\"session.usage_record\"")
+            && !line.contains("\"session.model_change\"")
+            && !line.contains("\"session.auto_mode_resolved\"")
+        {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<FusionEvent>(line) else {
+            continue;
+        };
+        if event.agent_id.is_none() {
+            state.apply(event);
+        }
     }
+    state.routing
 }
 
 #[derive(Deserialize)]
