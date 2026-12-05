@@ -50,6 +50,14 @@ completed items live in git history.
       reminder for one step; raise `MAX_AGE` in `src/state.rs` (e.g. 90
       days) if that ever matters.
 
+- [ ] Validate the incremental Event Log read live (issue #118). The
+      `tool_overhead`, `flash` and `fusion` segments keep a summary per
+      session (`events_<hash>.json` in the cache dir) and read only what
+      `events.jsonl` gained since the last Refresh. Check three things on a
+      real session: the summary stays a few KB in a long session; after a
+      rewind the segments agree with a fresh read of the log; and a session
+      resumed after 30 idle days shows its Tools size again.
+
 - [ ] Validate the opt-in `cycle_cost` segment (shipped in 0.8.0, PRs
       #73 and #74) against the GitHub billing page: the total, the budget
       vs unlimited display, and the behaviour after the cycle resets.
