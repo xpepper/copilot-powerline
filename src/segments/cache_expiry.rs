@@ -79,37 +79,6 @@ mod tests {
     use super::*;
     use crate::segments::names;
 
-    fn ctx_with(tokens: u64) -> ContextWindow {
-        ContextWindow {
-            current_context_tokens: Some(tokens),
-            ..Default::default()
-        }
-    }
-
-    /// "Now" in the examples: 10:30:00 on some day, in Unix seconds.
-    const NOW: u64 = 1_800_000_000;
-    /// A cache that expired a second before `NOW`, in Unix milliseconds.
-    const EXPIRED: Option<u64> = Some((NOW - 1) * 1_000);
-    /// A cache still warm for another 25 minutes (a Claude 1-hour write).
-    const WARM: Option<u64> = Some((NOW + 1_500) * 1_000);
-
-    fn render(
-        ctx: &ContextWindow,
-        idle: Option<u64>,
-        expires_ms: Option<u64>,
-        cfg: &CacheExpiryConfig,
-    ) -> Option<String> {
-        render_cache_expiry_segment(
-            ctx,
-            idle,
-            expires_ms,
-            NOW,
-            cfg,
-            IconSet::Plain,
-            &Palette::for_theme("plain"),
-        )
-    }
-
     #[test]
     fn test_reminds_once_the_reported_cache_expired() {
         let cfg = CacheExpiryConfig::default();
@@ -240,5 +209,38 @@ mod tests {
             ..Default::default()
         };
         assert!(!is_visible(&names(&["cache_expiry"]), &cfg));
+    }
+
+    // Helpers.
+
+    fn ctx_with(tokens: u64) -> ContextWindow {
+        ContextWindow {
+            current_context_tokens: Some(tokens),
+            ..Default::default()
+        }
+    }
+
+    /// "Now" in the examples: 10:30:00 on some day, in Unix seconds.
+    const NOW: u64 = 1_800_000_000;
+    /// A cache that expired a second before `NOW`, in Unix milliseconds.
+    const EXPIRED: Option<u64> = Some((NOW - 1) * 1_000);
+    /// A cache still warm for another 25 minutes (a Claude 1-hour write).
+    const WARM: Option<u64> = Some((NOW + 1_500) * 1_000);
+
+    fn render(
+        ctx: &ContextWindow,
+        idle: Option<u64>,
+        expires_ms: Option<u64>,
+        cfg: &CacheExpiryConfig,
+    ) -> Option<String> {
+        render_cache_expiry_segment(
+            ctx,
+            idle,
+            expires_ms,
+            NOW,
+            cfg,
+            IconSet::Plain,
+            &Palette::for_theme("plain"),
+        )
     }
 }

@@ -8,6 +8,63 @@ mod common;
 use common::{PLAIN, Sandbox, Session, assert_shows, session_dir, session_payload};
 use serde_json::{Value, json};
 
+#[test]
+fn test_reminds_once_the_reported_cache_expired() {
+    let line = refresh(LISTED, &[step("10:00:00", Some("10:05:00"))]);
+    assert_shows(&line, "Idle: 0s · cache cold");
+}
+
+#[test]
+fn test_quiet_while_the_reported_cache_is_warm() {
+    assert_quiet(&refresh(LISTED, &[warm_step()]));
+}
+
+#[test]
+fn test_quiet_without_a_reported_expiry() {
+    assert_quiet(&refresh(LISTED, &[step("10:00:00", None)]));
+}
+
+#[test]
+fn test_the_latest_main_step_decides() {
+    let line = refresh(LISTED, &[step("09:00:00", Some("09:05:00")), warm_step()]);
+    assert_quiet(&line);
+}
+
+#[test]
+fn test_a_later_sub_agent_step_changes_nothing() {
+    let line = refresh(
+        LISTED,
+        &[
+            step("10:00:00", Some("10:05:00")),
+            sub_agent_step("10:01:00", None),
+        ],
+    );
+    assert_shows(&line, "Idle: 0s · cache cold");
+    let line = refresh(
+        LISTED,
+        &[warm_step(), sub_agent_step("10:01:00", Some("10:06:00"))],
+    );
+    assert_quiet(&line);
+}
+
+#[test]
+fn test_idle_seconds_in_the_config_has_no_effect() {
+    let config = format!("{LISTED}[cache_expiry]\nidle_seconds = 1\n");
+    assert_quiet(&refresh(&config, &[warm_step()]));
+}
+
+#[test]
+fn test_quiet_without_an_event_log() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(LISTED);
+    let dir = session_dir(&sandbox);
+    let mut payload = session_payload(&dir, large_context());
+    payload.as_object_mut().unwrap().remove("transcript_path");
+    assert_quiet(&sandbox.refresh(&payload.to_string(), &PLAIN));
+}
+
+// Helpers.
+
 /// Lists only `cache_expiry` among the Event Log's consumers.
 const LISTED: &str = "segments = [\"tokens\", \"cache_expiry\"]\n";
 
@@ -68,59 +125,4 @@ fn refresh(config: &str, lines: &[String]) -> String {
 fn assert_quiet(line: &str) {
     assert_shows(line, "Tokens:");
     assert!(!line.contains("Idle:"), "unexpected reminder in {line:?}");
-}
-
-#[test]
-fn test_reminds_once_the_reported_cache_expired() {
-    let line = refresh(LISTED, &[step("10:00:00", Some("10:05:00"))]);
-    assert_shows(&line, "Idle: 0s · cache cold");
-}
-
-#[test]
-fn test_quiet_while_the_reported_cache_is_warm() {
-    assert_quiet(&refresh(LISTED, &[warm_step()]));
-}
-
-#[test]
-fn test_quiet_without_a_reported_expiry() {
-    assert_quiet(&refresh(LISTED, &[step("10:00:00", None)]));
-}
-
-#[test]
-fn test_the_latest_main_step_decides() {
-    let line = refresh(LISTED, &[step("09:00:00", Some("09:05:00")), warm_step()]);
-    assert_quiet(&line);
-}
-
-#[test]
-fn test_a_later_sub_agent_step_changes_nothing() {
-    let line = refresh(
-        LISTED,
-        &[
-            step("10:00:00", Some("10:05:00")),
-            sub_agent_step("10:01:00", None),
-        ],
-    );
-    assert_shows(&line, "Idle: 0s · cache cold");
-    let line = refresh(
-        LISTED,
-        &[warm_step(), sub_agent_step("10:01:00", Some("10:06:00"))],
-    );
-    assert_quiet(&line);
-}
-
-#[test]
-fn test_idle_seconds_in_the_config_has_no_effect() {
-    let config = format!("{LISTED}[cache_expiry]\nidle_seconds = 1\n");
-    assert_quiet(&refresh(&config, &[warm_step()]));
-}
-
-#[test]
-fn test_quiet_without_an_event_log() {
-    let sandbox = Sandbox::new();
-    sandbox.write_config(LISTED);
-    let dir = session_dir(&sandbox);
-    let mut payload = session_payload(&dir, large_context());
-    payload.as_object_mut().unwrap().remove("transcript_path");
-    assert_quiet(&sandbox.refresh(&payload.to_string(), &PLAIN));
 }
