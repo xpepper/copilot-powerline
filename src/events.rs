@@ -991,12 +991,7 @@ mod tests {
         assert_eq!(refresh(dir.path()).recent.events, [event_of(&first)]);
         assert_eq!(refresh(dir.path()).recent.events, [event_of(&first)]);
 
-        fs::OpenOptions::new()
-            .append(true)
-            .open(&log)
-            .unwrap()
-            .write_all(format!("{}\n", &second[60..]).as_bytes())
-            .unwrap();
+        append(dir.path(), &second[60..]);
 
         assert_eq!(refresh(dir.path()), summary_of(&[first, second]));
     }
