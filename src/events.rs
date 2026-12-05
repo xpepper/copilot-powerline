@@ -1456,6 +1456,38 @@ mod tests {
     }
 
     #[test]
+    fn test_the_latest_step_is_the_newest_kept_one_past_any_later_compaction() {
+        let mut recent = RecentEvents::default();
+        for event in [
+            step("10:00:00"),
+            step("10:09:00"),
+            step("10:09:30"),
+            compaction("10:09:50"),
+        ] {
+            recent.push(event, now(), 90);
+        }
+
+        assert_eq!(
+            recent.latest_step().map(|step| step.ended_ms),
+            Some(at("10:09:30"))
+        );
+    }
+
+    #[test]
+    fn test_the_latest_step_is_the_aged_out_one_when_no_step_is_kept() {
+        let mut recent = RecentEvents::default();
+        assert_eq!(recent.latest_step(), None);
+
+        recent.push(step("10:00:00"), now(), 90);
+        recent.push(compaction("10:09:50"), now(), 90);
+
+        assert_eq!(
+            recent.latest_step().map(|step| step.ended_ms),
+            Some(at("10:00:00"))
+        );
+    }
+
+    #[test]
     fn test_a_compaction_with_no_step_before_it_is_remembered_on_its_own() {
         let mut recent = RecentEvents::default();
         recent.push(compaction("10:00:30"), now(), 90);
