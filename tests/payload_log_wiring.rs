@@ -7,8 +7,6 @@ mod common;
 use common::{Sandbox, payload};
 use std::fs;
 
-const LOG_ENV: &str = "COPILOT_POWERLINE_LOG";
-
 #[test]
 fn test_refresh_appends_one_line_per_refresh_when_the_log_is_enabled() {
     let sandbox = Sandbox::new();
@@ -33,3 +31,7 @@ fn test_refresh_writes_no_log_by_default() {
 
     assert!(!sandbox.home().join("payloads.log").exists());
 }
+
+// Helpers.
+
+const LOG_ENV: &str = "COPILOT_POWERLINE_LOG";

@@ -89,10 +89,6 @@ mod tests {
     use super::*;
     use crate::segments::names;
 
-    fn signals(trend: Option<Trend>, recent_miss: Option<u64>) -> Signals {
-        Signals { trend, recent_miss }
-    }
-
     #[test]
     fn test_cache_hidden_when_zero() {
         let ctx = ContextWindow::default();
@@ -150,14 +146,6 @@ mod tests {
         let rendered =
             render_cache_segment(&ctx, signals(None, None), &cfg, IconSet::Plain, &p).unwrap();
         assert_eq!(rendered, "Cache: 85k");
-    }
-
-    fn ctx_at_60_pct() -> ContextWindow {
-        ContextWindow {
-            total_cache_read_tokens: Some(60_000),
-            total_input_tokens: Some(100_000),
-            ..Default::default()
-        }
     }
 
     #[test]
@@ -250,14 +238,6 @@ mod tests {
         )
         .unwrap();
         assert!(rendered.contains(&format!("{}60% ↓{}", p.trend_down, p.reset)));
-    }
-
-    fn ctx_after_miss() -> ContextWindow {
-        ContextWindow {
-            total_cache_read_tokens: Some(2_016_000),
-            total_input_tokens: Some(2_143_000),
-            ..Default::default()
-        }
     }
 
     #[test]
@@ -371,5 +351,27 @@ mod tests {
             ..Default::default()
         };
         assert!(needs_snapshot(&names(&["cache"]), &cfg));
+    }
+
+    // Helpers.
+
+    fn signals(trend: Option<Trend>, recent_miss: Option<u64>) -> Signals {
+        Signals { trend, recent_miss }
+    }
+
+    fn ctx_at_60_pct() -> ContextWindow {
+        ContextWindow {
+            total_cache_read_tokens: Some(60_000),
+            total_input_tokens: Some(100_000),
+            ..Default::default()
+        }
+    }
+
+    fn ctx_after_miss() -> ContextWindow {
+        ContextWindow {
+            total_cache_read_tokens: Some(2_016_000),
+            total_input_tokens: Some(2_143_000),
+            ..Default::default()
+        }
     }
 }

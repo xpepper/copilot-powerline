@@ -77,21 +77,6 @@ pub fn check_spike(path: &Path, nano_aiu: u64, total_tokens: u64, rule: SpikeRul
 mod tests {
     use super::*;
 
-    const RULE: SpikeRule = SpikeRule {
-        ratio: 2.0,
-        min_usd: 0.05,
-    };
-    /// $0.01 in nano AIU.
-    const CENT: u64 = 1_000_000_000;
-
-    fn snap(nano_aiu: u64, total_tokens: u64, alert: bool) -> Snapshot {
-        Snapshot {
-            nano_aiu,
-            total_tokens,
-            alert,
-        }
-    }
-
     #[test]
     fn test_first_observation_is_baseline_only() {
         let s = assess(None, 50 * CENT, 100_000, RULE);
@@ -161,5 +146,22 @@ mod tests {
         assert!(!check_spike(&path, 90 * CENT, 140_000, RULE));
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    // Helpers.
+
+    const RULE: SpikeRule = SpikeRule {
+        ratio: 2.0,
+        min_usd: 0.05,
+    };
+    /// $0.01 in nano AIU.
+    const CENT: u64 = 1_000_000_000;
+
+    fn snap(nano_aiu: u64, total_tokens: u64, alert: bool) -> Snapshot {
+        Snapshot {
+            nano_aiu,
+            total_tokens,
+            alert,
+        }
     }
 }

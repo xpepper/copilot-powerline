@@ -77,14 +77,6 @@ mod tests {
         assert!(head.is_none());
     }
 
-    fn repo_with_head(head: &str) -> tempfile::TempDir {
-        let temp_dir = tempfile::tempdir().unwrap();
-        let dot_git = temp_dir.path().join(".git");
-        fs::create_dir_all(&dot_git).unwrap();
-        fs::write(dot_git.join("HEAD"), head).unwrap();
-        temp_dir
-    }
-
     #[test]
     fn test_head_on_a_branch_names_the_branch() {
         let repo = repo_with_head("ref: refs/heads/feature-awesome\n");
@@ -116,5 +108,15 @@ mod tests {
 
         assert_eq!(root_from_top, root_from_nested);
         assert_eq!(root_from_top.unwrap(), temp_dir.path());
+    }
+
+    // Helpers.
+
+    fn repo_with_head(head: &str) -> tempfile::TempDir {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let dot_git = temp_dir.path().join(".git");
+        fs::create_dir_all(&dot_git).unwrap();
+        fs::write(dot_git.join("HEAD"), head).unwrap();
+        temp_dir
     }
 }

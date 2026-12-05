@@ -66,31 +66,6 @@ mod tests {
     use super::*;
     use crate::segments::names;
 
-    fn ctx_with_limit(limit: u64) -> ContextWindow {
-        ContextWindow {
-            displayed_context_limit: Some(limit),
-            ..Default::default()
-        }
-    }
-
-    fn usage(tool_tokens: u64) -> Option<UsageRecord> {
-        Some(UsageRecord { tool_tokens })
-    }
-
-    fn render(
-        usage: Option<UsageRecord>,
-        ctx: &ContextWindow,
-        cfg: &ToolOverheadConfig,
-    ) -> Option<String> {
-        render_tool_overhead_segment(
-            usage,
-            ctx,
-            cfg,
-            IconSet::Plain,
-            &Palette::for_theme("plain"),
-        )
-    }
-
     #[test]
     fn test_shows_the_tool_tokens_and_their_share_of_the_window() {
         let cfg = ToolOverheadConfig::default();
@@ -208,5 +183,32 @@ mod tests {
             ..Default::default()
         };
         assert!(!is_visible(&names(&["tool_overhead"]), &disabled));
+    }
+
+    // Helpers.
+
+    fn ctx_with_limit(limit: u64) -> ContextWindow {
+        ContextWindow {
+            displayed_context_limit: Some(limit),
+            ..Default::default()
+        }
+    }
+
+    fn usage(tool_tokens: u64) -> Option<UsageRecord> {
+        Some(UsageRecord { tool_tokens })
+    }
+
+    fn render(
+        usage: Option<UsageRecord>,
+        ctx: &ContextWindow,
+        cfg: &ToolOverheadConfig,
+    ) -> Option<String> {
+        render_tool_overhead_segment(
+            usage,
+            ctx,
+            cfg,
+            IconSet::Plain,
+            &Palette::for_theme("plain"),
+        )
     }
 }

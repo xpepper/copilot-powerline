@@ -21,190 +21,6 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-const SHOWN: &str = "theme = \"plain\"\nsegments = [\"branch_size\"]\n";
-
-fn real_git() -> PathBuf {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join("git"))
-        .find(|candidate| candidate.is_file())
-        .expect("git must be installed to run these tests")
-}
-
-fn git(dir: &Path, args: &[&str]) {
-    let output = Command::new(real_git())
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", dir)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn commit_file(dir: &Path, name: &str, content: &str) {
-    fs::write(dir.join(name), content).unwrap();
-    git(dir, &["add", name]);
-    git(dir, &["commit", "-q", "-m", name]);
-}
-
-/// Makes `dir` a repository on `main` with one commit, whose `origin` is
-/// the bare repository `origin` with `main` as its default branch.
-fn init_with_origin(dir: &Path, origin: &Path) {
-    git(origin, &["init", "-q", "--bare", "-b", "main"]);
-    git(dir, &["init", "-q", "-b", "main"]);
-    git(dir, &["config", "user.name", "Test"]);
-    git(dir, &["config", "user.email", "test@example.com"]);
-    commit_file(dir, "a.txt", "one\ntwo\n");
-    git(dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
-    git(dir, &["push", "-q", "origin", "main"]);
-    git(dir, &["remote", "set-head", "origin", "main"]);
-}
-
-/// The sandbox `HOME` as a checkout on branch `feature`, whose `origin` is
-/// a bare repository with `main` as its default branch.
-struct Repo {
-    sandbox: Sandbox,
-    _dirs: Vec<TempDir>,
-    bin: PathBuf,
-    log: PathBuf,
-    hang: PathBuf,
-}
-
-impl Repo {
-    /// `HOME` is the repository itself.
-    fn new() -> Self {
-        let sandbox = Sandbox::new();
-        let origin = tempfile::tempdir().unwrap();
-        init_with_origin(sandbox.home(), origin.path());
-        git(sandbox.home(), &["switch", "-q", "-c", "feature"]);
-        Self::with_git_wrapper(sandbox, vec![origin])
-    }
-
-    /// `HOME` is a linked worktree of a repository that lives elsewhere.
-    fn linked_worktree() -> Self {
-        let sandbox = Sandbox::new();
-        let origin = tempfile::tempdir().unwrap();
-        let main = tempfile::tempdir().unwrap();
-        init_with_origin(main.path(), origin.path());
-        git(
-            main.path(),
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "feature",
-                sandbox.home().to_str().unwrap(),
-            ],
-        );
-        Self::with_git_wrapper(sandbox, vec![origin, main])
-    }
-
-    fn with_git_wrapper(sandbox: Sandbox, dirs: Vec<TempDir>) -> Self {
-        let home = sandbox.home().to_path_buf();
-        let bin = home.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        let log = home.join("git-calls.log");
-        let hang = home.join("git-hangs");
-        let wrapper = bin.join("git");
-        fs::write(
-            &wrapper,
-            format!(
-                "#!/bin/sh\n\
-                 [ -f '{hang}' ] && exec /bin/sleep 60\n\
-                 /bin/ps -o args= -p \"$PPID\" >> '{log}'\n\
-                 exec '{git}' \"$@\"\n",
-                hang = hang.display(),
-                log = log.display(),
-                git = real_git().display(),
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-
-        Self {
-            sandbox,
-            _dirs: dirs,
-            bin,
-            log,
-            hang,
-        }
-    }
-
-    fn home(&self) -> &Path {
-        self.sandbox.home()
-    }
-
-    /// Pushes a commit to `origin/main` that the branch does not have, as
-    /// when another pull request merges after the branch started.
-    fn advance_origin_main(&self) {
-        git(self.home(), &["switch", "-q", "-c", "other", "main"]);
-        commit_file(self.home(), "late.txt", "late\n");
-        git(self.home(), &["push", "-q", "origin", "other:main"]);
-        git(self.home(), &["switch", "-q", "feature"]);
-        git(self.home(), &["branch", "-q", "-D", "other"]);
-    }
-
-    fn refresh(&self) -> String {
-        self.sandbox.refresh_with_env(
-            &payload(SESSION, SESSION_SPEND),
-            &["--style", "plain", "--icon-set", "plain"],
-            &[("PATH", &self.bin)],
-        )
-    }
-
-    /// Refreshes with a `PATH` on which there is no `git`.
-    fn refresh_without_git(&self) -> String {
-        let empty = self.home().join("empty-bin");
-        fs::create_dir_all(&empty).unwrap();
-        self.sandbox.refresh_with_env(
-            &payload(SESSION, SESSION_SPEND),
-            &["--style", "plain", "--icon-set", "plain"],
-            &[("PATH", &empty)],
-        )
-    }
-
-    fn wait_for_worker(&self, caches: usize) {
-        self.sandbox.wait_for_worker("branch_size_", caches);
-    }
-
-    /// Refreshes, waits for the worker that refresh started, and refreshes
-    /// again to show what it cached.
-    fn shown_after_fetch(&self, caches: usize) -> String {
-        self.refresh();
-        self.wait_for_worker(caches);
-        self.refresh()
-    }
-
-    /// Configures, adds a 3-line commit to the feature branch, and shows the
-    /// segment once the worker has cached its numbers.
-    fn shown_with_config_after_commit(&self, config: &str) -> String {
-        self.sandbox.write_config(config);
-        commit_file(self.home(), "c.txt", "x\ny\nz\n");
-        self.shown_after_fetch(1)
-    }
-
-    /// Like `shown_with_config_after_commit`, with one changed line left
-    /// uncommitted in `a.txt`.
-    fn shown_with_config_after_commit_and_edit(&self, config: &str) -> String {
-        fs::write(self.home().join("a.txt"), "one\nTWO\n").unwrap();
-        self.shown_with_config_after_commit(config)
-    }
-
-    /// The command line of the process behind each `git` call so far.
-    fn git_callers(&self) -> Vec<String> {
-        fs::read_to_string(&self.log)
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
-    }
-}
-
 #[test]
 fn test_shows_the_committed_size_after_the_background_refresh() {
     let repo = Repo::new();
@@ -320,10 +136,6 @@ fn test_a_stale_size_is_shown_until_the_next_refresh_replaces_it() {
     assert_eq!(stale, "+3 -0 · 1 file vs main");
     assert_eq!(replaced, "+4 -0 · 2 files vs main");
 }
-
-/// `WORKER_TIMEOUT` in `src/worker.rs` is 10 s, and the throttle lets the
-/// next worker start 15 s after the previous one.
-const THROTTLE: Duration = Duration::from_secs(15);
 
 #[test]
 fn test_a_hung_git_is_stopped_before_the_next_refresh_may_start() {
@@ -525,3 +337,193 @@ fn test_the_branch_lookup_starts_no_pr_worker() {
     assert_eq!(line, "+3 -0 · 1 file vs main");
     assert!(repo.sandbox.state_files("pr_").is_empty());
 }
+
+// Helpers.
+
+const SHOWN: &str = "theme = \"plain\"\nsegments = [\"branch_size\"]\n";
+
+fn real_git() -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git must be installed to run these tests")
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new(real_git())
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn commit_file(dir: &Path, name: &str, content: &str) {
+    fs::write(dir.join(name), content).unwrap();
+    git(dir, &["add", name]);
+    git(dir, &["commit", "-q", "-m", name]);
+}
+
+/// Makes `dir` a repository on `main` with one commit, whose `origin` is
+/// the bare repository `origin` with `main` as its default branch.
+fn init_with_origin(dir: &Path, origin: &Path) {
+    git(origin, &["init", "-q", "--bare", "-b", "main"]);
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.com"]);
+    commit_file(dir, "a.txt", "one\ntwo\n");
+    git(dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(dir, &["push", "-q", "origin", "main"]);
+    git(dir, &["remote", "set-head", "origin", "main"]);
+}
+
+/// The sandbox `HOME` as a checkout on branch `feature`, whose `origin` is
+/// a bare repository with `main` as its default branch.
+struct Repo {
+    sandbox: Sandbox,
+    _dirs: Vec<TempDir>,
+    bin: PathBuf,
+    log: PathBuf,
+    hang: PathBuf,
+}
+
+impl Repo {
+    /// `HOME` is the repository itself.
+    fn new() -> Self {
+        let sandbox = Sandbox::new();
+        let origin = tempfile::tempdir().unwrap();
+        init_with_origin(sandbox.home(), origin.path());
+        git(sandbox.home(), &["switch", "-q", "-c", "feature"]);
+        Self::with_git_wrapper(sandbox, vec![origin])
+    }
+
+    /// `HOME` is a linked worktree of a repository that lives elsewhere.
+    fn linked_worktree() -> Self {
+        let sandbox = Sandbox::new();
+        let origin = tempfile::tempdir().unwrap();
+        let main = tempfile::tempdir().unwrap();
+        init_with_origin(main.path(), origin.path());
+        git(
+            main.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feature",
+                sandbox.home().to_str().unwrap(),
+            ],
+        );
+        Self::with_git_wrapper(sandbox, vec![origin, main])
+    }
+
+    fn with_git_wrapper(sandbox: Sandbox, dirs: Vec<TempDir>) -> Self {
+        let home = sandbox.home().to_path_buf();
+        let bin = home.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let log = home.join("git-calls.log");
+        let hang = home.join("git-hangs");
+        let wrapper = bin.join("git");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\n\
+                 [ -f '{hang}' ] && exec /bin/sleep 60\n\
+                 /bin/ps -o args= -p \"$PPID\" >> '{log}'\n\
+                 exec '{git}' \"$@\"\n",
+                hang = hang.display(),
+                log = log.display(),
+                git = real_git().display(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+
+        Self {
+            sandbox,
+            _dirs: dirs,
+            bin,
+            log,
+            hang,
+        }
+    }
+
+    fn home(&self) -> &Path {
+        self.sandbox.home()
+    }
+
+    /// Pushes a commit to `origin/main` that the branch does not have, as
+    /// when another pull request merges after the branch started.
+    fn advance_origin_main(&self) {
+        git(self.home(), &["switch", "-q", "-c", "other", "main"]);
+        commit_file(self.home(), "late.txt", "late\n");
+        git(self.home(), &["push", "-q", "origin", "other:main"]);
+        git(self.home(), &["switch", "-q", "feature"]);
+        git(self.home(), &["branch", "-q", "-D", "other"]);
+    }
+
+    fn refresh(&self) -> String {
+        self.sandbox.refresh_with_env(
+            &payload(SESSION, SESSION_SPEND),
+            &["--style", "plain", "--icon-set", "plain"],
+            &[("PATH", &self.bin)],
+        )
+    }
+
+    /// Refreshes with a `PATH` on which there is no `git`.
+    fn refresh_without_git(&self) -> String {
+        let empty = self.home().join("empty-bin");
+        fs::create_dir_all(&empty).unwrap();
+        self.sandbox.refresh_with_env(
+            &payload(SESSION, SESSION_SPEND),
+            &["--style", "plain", "--icon-set", "plain"],
+            &[("PATH", &empty)],
+        )
+    }
+
+    fn wait_for_worker(&self, caches: usize) {
+        self.sandbox.wait_for_worker("branch_size_", caches);
+    }
+
+    /// Refreshes, waits for the worker that refresh started, and refreshes
+    /// again to show what it cached.
+    fn shown_after_fetch(&self, caches: usize) -> String {
+        self.refresh();
+        self.wait_for_worker(caches);
+        self.refresh()
+    }
+
+    /// Configures, adds a 3-line commit to the feature branch, and shows the
+    /// segment once the worker has cached its numbers.
+    fn shown_with_config_after_commit(&self, config: &str) -> String {
+        self.sandbox.write_config(config);
+        commit_file(self.home(), "c.txt", "x\ny\nz\n");
+        self.shown_after_fetch(1)
+    }
+
+    /// Like `shown_with_config_after_commit`, with one changed line left
+    /// uncommitted in `a.txt`.
+    fn shown_with_config_after_commit_and_edit(&self, config: &str) -> String {
+        fs::write(self.home().join("a.txt"), "one\nTWO\n").unwrap();
+        self.shown_with_config_after_commit(config)
+    }
+
+    /// The command line of the process behind each `git` call so far.
+    fn git_callers(&self) -> Vec<String> {
+        fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// `WORKER_TIMEOUT` in `src/worker.rs` is 10 s, and the throttle lets the
+/// next worker start 15 s after the previous one.
+const THROTTLE: Duration = Duration::from_secs(15);

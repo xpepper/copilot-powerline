@@ -379,17 +379,6 @@ mod tests {
         let _ = fs::remove_file(&temp_file);
     }
 
-    fn pr_view(fields: &str) -> Option<PrView> {
-        let json = format!(
-            r#"{{"number":50,"url":"https://github.com/org/repo/pull/50","state":"OPEN",{fields}}}"#
-        );
-        parse_pr_view(json.as_bytes())
-    }
-
-    fn review(state: &str) -> String {
-        format!(r#"{{"author":{{"login":"someone"}},"state":"{state}"}}"#)
-    }
-
     #[test]
     fn test_changes_requested_review_beats_an_approval() {
         let view = pr_view(&format!(
@@ -492,17 +481,6 @@ mod tests {
         assert_eq!(loaded.pr.unwrap().review_state, None);
     }
 
-    fn review_threads(resolved: &[bool], has_next_page: bool) -> String {
-        let nodes: Vec<String> = resolved
-            .iter()
-            .map(|r| format!(r#"{{"isResolved":{r},"isOutdated":true}}"#))
-            .collect();
-        format!(
-            r#"{{"data":{{"repository":{{"pullRequest":{{"reviewThreads":{{"pageInfo":{{"hasNextPage":{has_next_page}}},"nodes":[{}]}}}}}}}}}}"#,
-            nodes.join(",")
-        )
-    }
-
     #[test]
     fn test_counts_unresolved_threads_outdated_ones_included() {
         let json = review_threads(&[false, true, false, false], false);
@@ -562,15 +540,6 @@ mod tests {
     fn test_get_pr_info_when_gh_not_available() {
         let res = get_pr_info(Path::new("/some/repo"), "main", &PrConfig::default(), false);
         assert!(res.is_none());
-    }
-
-    fn sample_pr(number: u64, unresolved_threads: Option<UnresolvedThreads>) -> PullRequestInfo {
-        PullRequestInfo {
-            number,
-            url: format!("https://github.com/org/repo/pull/{number}"),
-            review_state: Some(ReviewState::ChangesRequested),
-            unresolved_threads,
-        }
     }
 
     #[test]
@@ -650,5 +619,38 @@ mod tests {
             known_threads(None, "https://github.com/org/repo/pull/50"),
             None
         );
+    }
+
+    // Helpers.
+
+    fn pr_view(fields: &str) -> Option<PrView> {
+        let json = format!(
+            r#"{{"number":50,"url":"https://github.com/org/repo/pull/50","state":"OPEN",{fields}}}"#
+        );
+        parse_pr_view(json.as_bytes())
+    }
+
+    fn review(state: &str) -> String {
+        format!(r#"{{"author":{{"login":"someone"}},"state":"{state}"}}"#)
+    }
+
+    fn review_threads(resolved: &[bool], has_next_page: bool) -> String {
+        let nodes: Vec<String> = resolved
+            .iter()
+            .map(|r| format!(r#"{{"isResolved":{r},"isOutdated":true}}"#))
+            .collect();
+        format!(
+            r#"{{"data":{{"repository":{{"pullRequest":{{"reviewThreads":{{"pageInfo":{{"hasNextPage":{has_next_page}}},"nodes":[{}]}}}}}}}}}}"#,
+            nodes.join(",")
+        )
+    }
+
+    fn sample_pr(number: u64, unresolved_threads: Option<UnresolvedThreads>) -> PullRequestInfo {
+        PullRequestInfo {
+            number,
+            url: format!("https://github.com/org/repo/pull/{number}"),
+            review_state: Some(ReviewState::ChangesRequested),
+            unresolved_threads,
+        }
     }
 }

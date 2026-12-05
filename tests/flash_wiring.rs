@@ -8,158 +8,6 @@ use common::{PLAIN, Sandbox, Session, assert_shows};
 use serde_json::{Value, json};
 use std::fs;
 
-/// Lists the segment, with a window wide enough for the fixed timestamps.
-const LISTED: &str = "segments = [\"tokens\", \"flash\"]\n[flash]\nvisible_seconds = 4000000000\n";
-
-const SONNET: &str = "claude-sonnet-5.5";
-const GEMINI: &str = "gemini-4-neon";
-
-/// A Step on the fixed day the examples happen on. `start` and `end` are
-/// `HH:MM:SS`.
-#[derive(Clone, Copy)]
-struct Step {
-    model: &'static str,
-    start: &'static str,
-    end: &'static str,
-    read: u64,
-    write: u64,
-    /// Input tokens neither read from nor written to the cache.
-    fresh: u64,
-    expires: Option<&'static str>,
-    tool_tokens: Option<u64>,
-}
-
-/// The previous step of the examples: ended at 10:00, cache warm until 10:05.
-const PREVIOUS: Step = Step {
-    model: SONNET,
-    start: "09:59:50",
-    end: "10:00:00",
-    read: 157_000,
-    write: 1_000,
-    fresh: 0,
-    expires: Some("10:05:00"),
-    tool_tokens: Some(12_829),
-};
-
-/// A step one minute after `PREVIOUS`, with the cache still warm.
-const NEXT: Step = Step {
-    start: "10:01:00",
-    end: "10:01:10",
-    read: 100_000,
-    write: 32_000,
-    expires: Some("10:06:10"),
-    ..PREVIOUS
-};
-
-fn millis_between(start: &str, end: &str) -> u64 {
-    let seconds = |time: &str| {
-        time.split(':')
-            .fold(0, |total, part| total * 60 + part.parse::<u64>().unwrap())
-    };
-    (seconds(end) - seconds(start)) * 1000
-}
-
-fn at(time: &str) -> String {
-    format!("2026-10-18T{time}.000Z")
-}
-
-impl Step {
-    /// The Usage Record line, priced at GitHub's rates for the model.
-    fn line(&self) -> String {
-        let (input_rate, write_rate) = match self.model {
-            GEMINI => (300_000_000_000_u64, 0_u64),
-            _ => (200_000_000_000, 250_000_000_000),
-        };
-        let detail = |kind: &str, count: u64, rate: u64| json!({"tokenType": kind, "tokenCount": count, "costPerBatch": rate, "batchSize": 1_000_000});
-        let mut usage = json!({
-            "model": self.model,
-            "inputTokens": self.read + self.write + self.fresh,
-            "cacheReadTokens": self.read,
-            "cacheWriteTokens": self.write,
-            "duration": millis_between(self.start, self.end),
-            "availableToolCount": if self.tool_tokens.is_some() { 69 } else { 0 },
-            "copilotUsage": {"tokenDetails": [
-                detail("input", self.fresh, input_rate),
-                detail("cache_read", self.read, 10_000_000_000),
-                detail("cache_write", self.write, write_rate),
-                detail("output", 600, 1_000_000_000_000),
-            ]},
-        });
-        if let Some(tool_tokens) = self.tool_tokens {
-            usage["toolTokenCount"] = tool_tokens.into();
-        }
-        if let Some(expires) = self.expires {
-            usage["cacheExpiresAt"] = at(expires).into();
-        }
-        event("session.usage_record", json!({ "usage": usage }), self.end)
-    }
-
-    fn sub_agent_line(&self) -> String {
-        self.line()
-            .replacen(r#","data":"#, r#","agentId":"sub-1","data":"#, 1)
-    }
-}
-
-/// An event line, with `type` first as Copilot writes it.
-fn event(kind: &str, data: Value, time: &str) -> String {
-    format!(
-        r#"{{"type":"{kind}","data":{data},"timestamp":"{}"}}"#,
-        at(time)
-    )
-}
-
-fn compaction(success: bool, time: &str) -> String {
-    event(
-        "session.compaction_complete",
-        json!({"success": success, "preCompactionTokens": 164_036, "postCompactionTokens": 50_983}),
-        time,
-    )
-}
-
-/// A Session with `config` whose Event Log starts with `lines`.
-fn session(config: &str, lines: &[String]) -> Session {
-    Session::new(
-        config,
-        lines,
-        json!({"context_window": {"current_context_tokens": 140000, "displayed_context_limit": 200000}}),
-    )
-}
-
-/// A Session whose first Step, `PREVIOUS`, was read and showed no Flash.
-fn session_past_its_first_step() -> Session {
-    let session = session(LISTED, &[PREVIOUS.line()]);
-    let first = session.refresh();
-    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
-    session
-}
-
-/// Refreshes once with `config` and an event log holding `lines`.
-fn refresh(config: &str, lines: &[String]) -> String {
-    session(config, lines).refresh()
-}
-
-#[track_caller]
-fn assert_flashes(lines: &[String], text: &str) {
-    assert_shows(&refresh(LISTED, lines), text);
-}
-
-#[track_caller]
-fn assert_quiet(config: &str, lines: &[String]) {
-    let line = refresh(config, lines);
-    assert_shows(&line, "Tokens:");
-    assert!(!line.contains("Flash:"), "unexpected Flash in {line:?}");
-}
-
-/// A step one minute after `PREVIOUS`'s cache expired, at 10:08.
-const AFTER_EXPIRY: Step = Step {
-    start: "10:08:00",
-    end: "10:08:10",
-    read: 0,
-    write: 159_295,
-    fresh: 3,
-    ..NEXT
-};
-
 #[test]
 fn test_prompt_after_the_cache_expired() {
     assert_flashes(
@@ -206,15 +54,6 @@ fn test_a_step_in_a_skipped_part_of_the_log_leaves_no_false_cause() {
     ]);
     assert_shows(&next, "Tokens:");
     assert!(!next.contains("Flash:"), "unexpected Flash in {next:?}");
-}
-
-/// A tool's output of `len` bytes, logged at `time`.
-fn tool_output(len: usize, time: &str) -> String {
-    event(
-        "tool.execution_complete",
-        json!({"result": "x".repeat(len)}),
-        time,
-    )
 }
 
 #[test]
@@ -449,4 +288,167 @@ fn test_hides_quietly_without_an_event_log() {
 #[test]
 fn test_is_not_shown_unless_listed() {
     assert_quiet("", &[PREVIOUS.line(), NEXT.line()]);
+}
+
+// Helpers.
+
+/// Lists the segment, with a window wide enough for the fixed timestamps.
+const LISTED: &str = "segments = [\"tokens\", \"flash\"]\n[flash]\nvisible_seconds = 4000000000\n";
+
+const SONNET: &str = "claude-sonnet-5.5";
+const GEMINI: &str = "gemini-4-neon";
+
+/// A Step on the fixed day the examples happen on. `start` and `end` are
+/// `HH:MM:SS`.
+#[derive(Clone, Copy)]
+struct Step {
+    model: &'static str,
+    start: &'static str,
+    end: &'static str,
+    read: u64,
+    write: u64,
+    /// Input tokens neither read from nor written to the cache.
+    fresh: u64,
+    expires: Option<&'static str>,
+    tool_tokens: Option<u64>,
+}
+
+/// The previous step of the examples: ended at 10:00, cache warm until 10:05.
+const PREVIOUS: Step = Step {
+    model: SONNET,
+    start: "09:59:50",
+    end: "10:00:00",
+    read: 157_000,
+    write: 1_000,
+    fresh: 0,
+    expires: Some("10:05:00"),
+    tool_tokens: Some(12_829),
+};
+
+/// A step one minute after `PREVIOUS`, with the cache still warm.
+const NEXT: Step = Step {
+    start: "10:01:00",
+    end: "10:01:10",
+    read: 100_000,
+    write: 32_000,
+    expires: Some("10:06:10"),
+    ..PREVIOUS
+};
+
+fn millis_between(start: &str, end: &str) -> u64 {
+    let seconds = |time: &str| {
+        time.split(':')
+            .fold(0, |total, part| total * 60 + part.parse::<u64>().unwrap())
+    };
+    (seconds(end) - seconds(start)) * 1000
+}
+
+fn at(time: &str) -> String {
+    format!("2026-10-18T{time}.000Z")
+}
+
+impl Step {
+    /// The Usage Record line, priced at GitHub's rates for the model.
+    fn line(&self) -> String {
+        let (input_rate, write_rate) = match self.model {
+            GEMINI => (300_000_000_000_u64, 0_u64),
+            _ => (200_000_000_000, 250_000_000_000),
+        };
+        let detail = |kind: &str, count: u64, rate: u64| json!({"tokenType": kind, "tokenCount": count, "costPerBatch": rate, "batchSize": 1_000_000});
+        let mut usage = json!({
+            "model": self.model,
+            "inputTokens": self.read + self.write + self.fresh,
+            "cacheReadTokens": self.read,
+            "cacheWriteTokens": self.write,
+            "duration": millis_between(self.start, self.end),
+            "availableToolCount": if self.tool_tokens.is_some() { 69 } else { 0 },
+            "copilotUsage": {"tokenDetails": [
+                detail("input", self.fresh, input_rate),
+                detail("cache_read", self.read, 10_000_000_000),
+                detail("cache_write", self.write, write_rate),
+                detail("output", 600, 1_000_000_000_000),
+            ]},
+        });
+        if let Some(tool_tokens) = self.tool_tokens {
+            usage["toolTokenCount"] = tool_tokens.into();
+        }
+        if let Some(expires) = self.expires {
+            usage["cacheExpiresAt"] = at(expires).into();
+        }
+        event("session.usage_record", json!({ "usage": usage }), self.end)
+    }
+
+    fn sub_agent_line(&self) -> String {
+        self.line()
+            .replacen(r#","data":"#, r#","agentId":"sub-1","data":"#, 1)
+    }
+}
+
+/// An event line, with `type` first as Copilot writes it.
+fn event(kind: &str, data: Value, time: &str) -> String {
+    format!(
+        r#"{{"type":"{kind}","data":{data},"timestamp":"{}"}}"#,
+        at(time)
+    )
+}
+
+fn compaction(success: bool, time: &str) -> String {
+    event(
+        "session.compaction_complete",
+        json!({"success": success, "preCompactionTokens": 164_036, "postCompactionTokens": 50_983}),
+        time,
+    )
+}
+
+/// A Session with `config` whose Event Log starts with `lines`.
+fn session(config: &str, lines: &[String]) -> Session {
+    Session::new(
+        config,
+        lines,
+        json!({"context_window": {"current_context_tokens": 140000, "displayed_context_limit": 200000}}),
+    )
+}
+
+/// A Session whose first Step, `PREVIOUS`, was read and showed no Flash.
+fn session_past_its_first_step() -> Session {
+    let session = session(LISTED, &[PREVIOUS.line()]);
+    let first = session.refresh();
+    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
+    session
+}
+
+/// Refreshes once with `config` and an event log holding `lines`.
+fn refresh(config: &str, lines: &[String]) -> String {
+    session(config, lines).refresh()
+}
+
+#[track_caller]
+fn assert_flashes(lines: &[String], text: &str) {
+    assert_shows(&refresh(LISTED, lines), text);
+}
+
+#[track_caller]
+fn assert_quiet(config: &str, lines: &[String]) {
+    let line = refresh(config, lines);
+    assert_shows(&line, "Tokens:");
+    assert!(!line.contains("Flash:"), "unexpected Flash in {line:?}");
+}
+
+/// A step one minute after `PREVIOUS`'s cache expired, at 10:08.
+const AFTER_EXPIRY: Step = Step {
+    start: "10:08:00",
+    end: "10:08:10",
+    read: 0,
+    write: 159_295,
+    fresh: 3,
+    ..NEXT
+};
+
+/// A tool's output of `len` bytes, logged at `time`.
+fn tool_output(len: usize, time: &str) -> String {
+    event(
+        "tool.execution_complete",
+        json!({"result": "x".repeat(len)}),
+        time,
+    )
 }

@@ -234,15 +234,6 @@ mod tests {
         assert_ne!(a, branch_file("spend", repo, "feature-x"));
     }
 
-    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-
-    fn touch(dir: &Path, name: &str, age: Duration, now: SystemTime) -> PathBuf {
-        let path = dir.join(name);
-        let file = File::create(&path).unwrap();
-        file.set_modified(now - age).unwrap();
-        path
-    }
-
     #[test]
     fn test_prune_stale_removes_only_old_per_session_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -411,5 +402,16 @@ mod tests {
     #[should_panic(expected = "unknown state kind")]
     fn test_session_file_rejects_a_kind_that_pruning_does_not_know() {
         session_file("brand_new", "sess-a");
+    }
+
+    // Helpers.
+
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    fn touch(dir: &Path, name: &str, age: Duration, now: SystemTime) -> PathBuf {
+        let path = dir.join(name);
+        let file = File::create(&path).unwrap();
+        file.set_modified(now - age).unwrap();
+        path
     }
 }

@@ -161,19 +161,6 @@ pub fn parse_user_response(json: &str) -> Option<CycleUsage> {
 mod tests {
     use super::*;
 
-    const UNLIMITED: &str = include_str!("../tests/fixtures/copilot-user-unlimited.json");
-    const BUDGET: &str = include_str!("../tests/fixtures/copilot-user-budget.json");
-
-    fn edited(json: &str, edit: impl FnOnce(&mut serde_json::Value)) -> String {
-        let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
-        edit(&mut value);
-        value.to_string()
-    }
-
-    fn premium(value: &mut serde_json::Value) -> &mut serde_json::Value {
-        &mut value["quota_snapshots"]["premium_interactions"]
-    }
-
     #[test]
     fn test_unlimited_plan_reads_credits_used() {
         assert_eq!(
@@ -245,37 +232,6 @@ mod tests {
             assert_eq!(parse_user_response(&json), None, "{name}");
         }
         assert_eq!(parse_user_response("not json"), None);
-    }
-
-    const NOW: u64 = 1_790_000_000; // 2026-09-21, inside the cycle ending 2026-11-01
-    const TTL: u64 = 300;
-
-    fn usage() -> CycleUsage {
-        CycleUsage {
-            credits: 15649.0,
-            resets_at: 1_793_491_200,
-        }
-    }
-
-    fn cache_with(label: &str, entry: Option<CacheEntry>) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "copilot-powerline-cycle-{label}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("cycle_usage.json");
-        if let Some(entry) = entry {
-            std::fs::write(&path, serde_json::to_string(&entry).unwrap()).unwrap();
-        }
-        path
-    }
-
-    /// Calls `get_cycle_usage` and reports whether it asked for a refresh.
-    fn get(path: &Path, now: u64) -> (Option<CycleUsage>, bool) {
-        let mut spawned = false;
-        let usage = get_cycle_usage(path, TTL, now, |_| spawned = true);
-        (usage, spawned)
     }
 
     #[test]
@@ -384,5 +340,51 @@ mod tests {
         let ok = entry_from(Some(usage()), Some(&previous), NOW);
         assert_eq!(ok.timestamp, NOW);
         assert_eq!(ok.usage, Some(usage()));
+    }
+
+    // Helpers.
+
+    const UNLIMITED: &str = include_str!("../tests/fixtures/copilot-user-unlimited.json");
+    const BUDGET: &str = include_str!("../tests/fixtures/copilot-user-budget.json");
+
+    fn edited(json: &str, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
+        edit(&mut value);
+        value.to_string()
+    }
+
+    fn premium(value: &mut serde_json::Value) -> &mut serde_json::Value {
+        &mut value["quota_snapshots"]["premium_interactions"]
+    }
+
+    const NOW: u64 = 1_790_000_000; // 2026-09-21, inside the cycle ending 2026-11-01
+    const TTL: u64 = 300;
+
+    fn usage() -> CycleUsage {
+        CycleUsage {
+            credits: 15649.0,
+            resets_at: 1_793_491_200,
+        }
+    }
+
+    fn cache_with(label: &str, entry: Option<CacheEntry>) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "copilot-powerline-cycle-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cycle_usage.json");
+        if let Some(entry) = entry {
+            std::fs::write(&path, serde_json::to_string(&entry).unwrap()).unwrap();
+        }
+        path
+    }
+
+    /// Calls `get_cycle_usage` and reports whether it asked for a refresh.
+    fn get(path: &Path, now: u64) -> (Option<CycleUsage>, bool) {
+        let mut spawned = false;
+        let usage = get_cycle_usage(path, TTL, now, |_| spawned = true);
+        (usage, spawned)
     }
 }

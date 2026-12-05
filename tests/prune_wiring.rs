@@ -10,21 +10,6 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-
-fn touch(dir: &Path, name: &str, age: Duration) -> PathBuf {
-    let path = dir.join(name);
-    File::create(&path)
-        .unwrap()
-        .set_modified(SystemTime::now() - age)
-        .unwrap();
-    path
-}
-
-fn refresh(sandbox: &Sandbox) {
-    sandbox.refresh(&payload("wiring", 0), &[]);
-}
-
 #[test]
 fn test_refresh_prunes_stale_state_files_and_keeps_the_rest() {
     let sandbox = Sandbox::new();
@@ -55,4 +40,21 @@ fn test_refresh_scans_at_most_once_a_day() {
     refresh(&sandbox);
 
     assert!(stale.exists());
+}
+
+// Helpers.
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn touch(dir: &Path, name: &str, age: Duration) -> PathBuf {
+    let path = dir.join(name);
+    File::create(&path)
+        .unwrap()
+        .set_modified(SystemTime::now() - age)
+        .unwrap();
+    path
+}
+
+fn refresh(sandbox: &Sandbox) {
+    sandbox.refresh(&payload("wiring", 0), &[]);
 }

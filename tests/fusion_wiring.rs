@@ -5,64 +5,6 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
-const LISTED: &str = "segments = [\"tokens\", \"fusion\"]\n";
-
-fn event(kind: &str, data: Value) -> Value {
-    json!({"type": kind, "data": data})
-}
-
-fn resolved(id: &str, pattern: &str) -> Value {
-    event(
-        "session.fusion_resolved",
-        json!({
-            "fusionId": id,
-            "syntheticModel": "hydrafusion",
-            "pattern": pattern,
-            "primaryModel": "solver",
-            "judgeModel": "judge",
-            "repairModel": "repair"
-        }),
-    )
-}
-
-/// A main-agent Usage Record for a phase of Fusion `current`, run on `model`.
-fn fusion_usage(model: &str, pattern: &str, phase: &str) -> Value {
-    event(
-        "session.usage_record",
-        json!({"usage": {
-            "model": model,
-            "fusion": {"fusionId": "current", "pattern": pattern, "phaseKind": phase}
-        }}),
-    )
-}
-
-fn refresh(sandbox: &Sandbox, events: &[Value]) -> String {
-    refresh_as(sandbox, events, "auto")
-}
-
-/// A refresh payload for the session in `dir`, on `model`.
-fn payload(dir: &Path, model: &str) -> String {
-    session_payload(
-        dir,
-        json!({
-            "model": {"id": model, "display_name": "Copilot Fusion"},
-            "context_window": {
-                "current_context_tokens": 59000,
-                "displayed_context_limit": 200000,
-                "current_context_used_percentage": 29
-            }
-        }),
-    )
-    .to_string()
-}
-
-fn refresh_as(sandbox: &Sandbox, events: &[Value], model: &str) -> String {
-    let dir = session_dir(sandbox);
-    let lines: Vec<_> = events.iter().map(Value::to_string).collect();
-    fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
-    sandbox.refresh(&payload(&dir, model), &PLAIN)
-}
-
 #[test]
 fn test_routing_plan_does_not_claim_its_models_have_run() {
     let sandbox = Sandbox::new();
@@ -281,20 +223,6 @@ fn test_a_non_fusion_step_clears_routing_even_while_auto_is_selected() {
     assert!(!line.contains("Fusion:"), "stale routing in {line:?}");
 }
 
-fn auto_resolved(model: &str) -> Value {
-    event(
-        "session.auto_mode_resolved",
-        json!({"chosenModel": model, "routingMethod": "auto_v2", "fallback": false}),
-    )
-}
-
-fn auto_usage(model: &str) -> Value {
-    event(
-        "session.usage_record",
-        json!({"usage": {"model": model, "isAuto": true}}),
-    )
-}
-
 #[test]
 fn test_auto_v2_selection_is_planned_until_usage_observes_the_model() {
     let sandbox = Sandbox::new();
@@ -404,4 +332,78 @@ fn test_no_summary_is_kept_on_a_non_fusion_model() {
     assert_shows(&line, "Tokens:");
     let kept = sandbox.state_files("events_");
     assert!(kept.is_empty(), "unexpected summaries: {kept:?}");
+}
+
+// Helpers.
+
+const LISTED: &str = "segments = [\"tokens\", \"fusion\"]\n";
+
+fn event(kind: &str, data: Value) -> Value {
+    json!({"type": kind, "data": data})
+}
+
+fn resolved(id: &str, pattern: &str) -> Value {
+    event(
+        "session.fusion_resolved",
+        json!({
+            "fusionId": id,
+            "syntheticModel": "hydrafusion",
+            "pattern": pattern,
+            "primaryModel": "solver",
+            "judgeModel": "judge",
+            "repairModel": "repair"
+        }),
+    )
+}
+
+/// A main-agent Usage Record for a phase of Fusion `current`, run on `model`.
+fn fusion_usage(model: &str, pattern: &str, phase: &str) -> Value {
+    event(
+        "session.usage_record",
+        json!({"usage": {
+            "model": model,
+            "fusion": {"fusionId": "current", "pattern": pattern, "phaseKind": phase}
+        }}),
+    )
+}
+
+fn refresh(sandbox: &Sandbox, events: &[Value]) -> String {
+    refresh_as(sandbox, events, "auto")
+}
+
+/// A refresh payload for the session in `dir`, on `model`.
+fn payload(dir: &Path, model: &str) -> String {
+    session_payload(
+        dir,
+        json!({
+            "model": {"id": model, "display_name": "Copilot Fusion"},
+            "context_window": {
+                "current_context_tokens": 59000,
+                "displayed_context_limit": 200000,
+                "current_context_used_percentage": 29
+            }
+        }),
+    )
+    .to_string()
+}
+
+fn refresh_as(sandbox: &Sandbox, events: &[Value], model: &str) -> String {
+    let dir = session_dir(sandbox);
+    let lines: Vec<_> = events.iter().map(Value::to_string).collect();
+    fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
+    sandbox.refresh(&payload(&dir, model), &PLAIN)
+}
+
+fn auto_resolved(model: &str) -> Value {
+    event(
+        "session.auto_mode_resolved",
+        json!({"chosenModel": model, "routingMethod": "auto_v2", "fallback": false}),
+    )
+}
+
+fn auto_usage(model: &str) -> Value {
+    event(
+        "session.usage_record",
+        json!({"usage": {"model": model, "isAuto": true}}),
+    )
 }

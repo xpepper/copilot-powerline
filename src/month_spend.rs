@@ -44,16 +44,6 @@ pub fn other_sessions_nano(path: &Path, now: u64, query: impl FnOnce() -> u64) -
 mod tests {
     use super::*;
 
-    fn never_queried() -> u64 {
-        panic!("the database must not be queried while the snapshot is fresh")
-    }
-
-    const FETCHED_AT: u64 = 1_000_000;
-    const PREV: Snapshot = Snapshot {
-        nano_aiu: 42,
-        fetched_at: FETCHED_AT,
-    };
-
     #[test]
     fn test_queries_when_no_snapshot() {
         let next = assess(None, FETCHED_AT, || 7);
@@ -105,4 +95,16 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
     }
+
+    // Helpers.
+
+    fn never_queried() -> u64 {
+        panic!("the database must not be queried while the snapshot is fresh")
+    }
+
+    const FETCHED_AT: u64 = 1_000_000;
+    const PREV: Snapshot = Snapshot {
+        nano_aiu: 42,
+        fetched_at: FETCHED_AT,
+    };
 }

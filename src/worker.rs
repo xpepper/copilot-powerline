@@ -279,23 +279,6 @@ mod tests {
         assert!(output_with_timeout(&mut command, Duration::from_secs(1)).is_none());
     }
 
-    fn unique_cache_path(label: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "copilot_powerline_test_{}_{}_{}.json",
-            label,
-            std::process::id(),
-            current_timestamp()
-        ))
-    }
-
-    /// Calls `refresh_if_stale` with a 60 s TTL and reports whether it
-    /// started a refresh.
-    fn refreshed(cache_path: &Path, cached_at: Option<u64>, now: u64) -> bool {
-        let mut spawned = false;
-        refresh_if_stale(cache_path, cached_at, 60, now, |_| spawned = true);
-        spawned
-    }
-
     #[test]
     fn test_a_cache_one_ttl_old_is_refreshed() {
         let cache_path = unique_cache_path("refresh_stale");
@@ -313,27 +296,6 @@ mod tests {
         let spawned = refreshed(&cache_path, Some(100), 159);
 
         assert!(!spawned);
-    }
-
-    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-    struct Entry {
-        timestamp: u64,
-        value: u32,
-    }
-
-    impl Timestamped for Entry {
-        fn cached_at(&self) -> u64 {
-            self.timestamp
-        }
-    }
-
-    /// Calls `read_cache_refreshing` with a 60 s TTL and returns what it
-    /// read and whether it started a refresh.
-    fn read_refreshing(cache_path: &Path, now: u64) -> (Option<Entry>, bool) {
-        let mut spawned = false;
-        let entry = read_cache_refreshing(cache_path, 60, now, |_| spawned = true);
-        let _ = fs::remove_file(lock_file_path(cache_path));
-        (entry, spawned)
     }
 
     #[test]
@@ -526,5 +488,45 @@ mod tests {
         let _ = fs::remove_file(lock_file_path(&cache_path));
 
         assert_eq!(unchanged, b"cached");
+    }
+
+    // Helpers.
+
+    fn unique_cache_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "copilot_powerline_test_{}_{}_{}.json",
+            label,
+            std::process::id(),
+            current_timestamp()
+        ))
+    }
+
+    /// Calls `refresh_if_stale` with a 60 s TTL and reports whether it
+    /// started a refresh.
+    fn refreshed(cache_path: &Path, cached_at: Option<u64>, now: u64) -> bool {
+        let mut spawned = false;
+        refresh_if_stale(cache_path, cached_at, 60, now, |_| spawned = true);
+        spawned
+    }
+
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct Entry {
+        timestamp: u64,
+        value: u32,
+    }
+
+    impl Timestamped for Entry {
+        fn cached_at(&self) -> u64 {
+            self.timestamp
+        }
+    }
+
+    /// Calls `read_cache_refreshing` with a 60 s TTL and returns what it
+    /// read and whether it started a refresh.
+    fn read_refreshing(cache_path: &Path, now: u64) -> (Option<Entry>, bool) {
+        let mut spawned = false;
+        let entry = read_cache_refreshing(cache_path, 60, now, |_| spawned = true);
+        let _ = fs::remove_file(lock_file_path(cache_path));
+        (entry, spawned)
     }
 }

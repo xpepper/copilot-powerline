@@ -11,6 +11,27 @@ mod common;
 
 use common::{LONG_AGO, NOW, SESSION, Sandbox, assert_shows, create_db, insert_usage};
 
+#[test]
+fn test_month_cost_adds_the_default_database_to_the_session_spend() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(CONFIG);
+    seed(&sandbox.create_default_db());
+
+    assert_shows(&sandbox.refresh_plain(), "MTD: $300.00 (30000 AIC)");
+}
+
+#[test]
+fn test_month_cost_reads_the_database_named_by_db_path() {
+    let sandbox = Sandbox::new();
+    let db_path = sandbox.home().join("elsewhere").join("usage.db");
+    sandbox.write_config(&format!("{CONFIG}db_path = \"{}\"\n", db_path.display()));
+    seed(&create_db(&db_path));
+
+    assert_shows(&sandbox.refresh_plain(), "MTD: $300.00 (30000 AIC)");
+}
+
+// Helpers.
+
 /// $250.00 in nano AIU.
 const OTHER_SPEND: i64 = 25_000_000_000_000;
 
@@ -31,23 +52,4 @@ fn seed(conn: &rusqlite::Connection) {
     // month is out of the window.
     insert_usage(conn, SESSION, 1_000_000_000_000, NOW);
     insert_usage(conn, "other", 9_000_000_000_000, LONG_AGO);
-}
-
-#[test]
-fn test_month_cost_adds_the_default_database_to_the_session_spend() {
-    let sandbox = Sandbox::new();
-    sandbox.write_config(CONFIG);
-    seed(&sandbox.create_default_db());
-
-    assert_shows(&sandbox.refresh_plain(), "MTD: $300.00 (30000 AIC)");
-}
-
-#[test]
-fn test_month_cost_reads_the_database_named_by_db_path() {
-    let sandbox = Sandbox::new();
-    let db_path = sandbox.home().join("elsewhere").join("usage.db");
-    sandbox.write_config(&format!("{CONFIG}db_path = \"{}\"\n", db_path.display()));
-    seed(&create_db(&db_path));
-
-    assert_shows(&sandbox.refresh_plain(), "MTD: $300.00 (30000 AIC)");
 }
