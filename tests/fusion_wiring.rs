@@ -404,3 +404,21 @@ fn test_auto_routing_ignores_subagents_and_clears_on_reset_or_missing_evidence()
     assert_shows(&line, "Fusion: auto: model=new-model (observed)");
     assert!(!line.contains("old-model"));
 }
+
+#[test]
+fn test_no_summary_is_kept_on_a_non_fusion_model() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(LISTED);
+    let dir = session_dir(&sandbox);
+    fs::write(
+        dir.join("events.jsonl"),
+        format!("{}\n", resolved("current", "single")),
+    )
+    .unwrap();
+
+    let line = sandbox.refresh(&payload(&dir, "direct-model"), &PLAIN);
+
+    assert_shows(&line, "Tokens:");
+    let kept = sandbox.state_files("events_");
+    assert!(kept.is_empty(), "unexpected summaries: {kept:?}");
+}
