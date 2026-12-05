@@ -5,6 +5,7 @@
 //! missing or unreadable file, or a line in an unexpected shape, gives `None`
 //! and the segment that asked simply hides.
 
+use crate::utc;
 use serde::Deserialize;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -13,6 +14,42 @@ use std::path::Path;
 /// Every Usage Record line starts with this, so other lines are skipped
 /// without parsing them.
 const USAGE_RECORD_PREFIX: &[u8] = br#"{"type":"session.usage_record""#;
+
+/// Every compaction result line starts with this.
+const COMPACTION_PREFIX: &[u8] = br#"{"type":"session.compaction_complete""#;
+
+/// Something the main agent did: a Step, or a successful compaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MainEvent {
+    Step(Step),
+    Compaction(Compaction),
+}
+
+/// A main-agent Step, from its Usage Record. Times are Unix milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub ended_ms: u64,
+    pub duration_ms: u64,
+    pub model: String,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    /// When the cache this Step leaves behind expires. Not every model says.
+    pub cache_expires_ms: Option<u64>,
+    pub tool_tokens: u64,
+    pub available_tools: Option<u64>,
+    /// Price of the input and cache write tokens, in nano AIU. `None` when
+    /// the record has no rates for them.
+    pub uncached_nano_aiu: Option<u64>,
+}
+
+/// A compaction that replaced older messages with a summary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compaction {
+    pub ended_ms: u64,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+}
 
 /// The size of the tool definitions on a main-agent Step, from its Usage
 /// Record.
@@ -239,6 +276,147 @@ fn latest_main_usage_in(dir: &Path, window: u64) -> Option<UsageRecord> {
         .filter(|line| line.starts_with(USAGE_RECORD_PREFIX))
         .find_map(main_agent_usage)
 }
+
+/// The main agent's Steps and successful compactions in the tail of the
+/// Event Log in `dir`, oldest first. A call without tool definitions is a
+/// side call (such as one on a small model), not a Step of the conversation,
+/// so it is left out like a sub-agent's.
+pub fn main_events(dir: &Path) -> Vec<MainEvent> {
+    let Some(tail) = read_tail(&dir.join("events.jsonl"), MAIN_EVENTS_WINDOW) else {
+        return Vec::new();
+    };
+    tail.split(|&b| b == b'\n')
+        .filter_map(|line| {
+            if line.starts_with(USAGE_RECORD_PREFIX) {
+                main_step(line).map(MainEvent::Step)
+            } else if line.starts_with(COMPACTION_PREFIX) {
+                main_compaction(line).map(MainEvent::Compaction)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn main_step(line: &[u8]) -> Option<Step> {
+    let event: StepEvent = serde_json::from_slice(line).ok()?;
+    if event.agent_id.is_some() {
+        return None;
+    }
+    let usage = event.data.usage;
+    Some(Step {
+        ended_ms: utc::timestamp_ms(&event.timestamp)?,
+        duration_ms: usage.duration.unwrap_or(0),
+        model: usage.model?,
+        input_tokens: usage.input_tokens?,
+        cache_read_tokens: usage.cache_read_tokens.unwrap_or(0),
+        cache_write_tokens: usage.cache_write_tokens.unwrap_or(0),
+        cache_expires_ms: usage
+            .cache_expires_at
+            .as_deref()
+            .and_then(utc::timestamp_ms),
+        tool_tokens: usage.tool_token_count?,
+        available_tools: usage.available_tool_count,
+        uncached_nano_aiu: usage
+            .copilot_usage
+            .and_then(|usage| uncached_nano_aiu(&usage.token_details)),
+    })
+}
+
+/// What the input and cache write tokens cost, in nano AIU: cache reads and
+/// output are left out.
+fn uncached_nano_aiu(details: &[TokenDetail]) -> Option<u64> {
+    let mut costs = details
+        .iter()
+        .filter(|detail| {
+            detail.token_type == "input" || detail.token_type.starts_with("cache_write")
+        })
+        .map(|detail| {
+            (u128::from(detail.token_count) * u128::from(detail.cost_per_batch))
+                .checked_div(u128::from(detail.batch_size))
+        })
+        .peekable();
+    costs.peek()?;
+    let total = costs.try_fold(0u128, |total, cost| total.checked_add(cost?))?;
+    u64::try_from(total).ok()
+}
+
+fn main_compaction(line: &[u8]) -> Option<Compaction> {
+    let event: CompactionEvent = serde_json::from_slice(line).ok()?;
+    if event.agent_id.is_some() || !event.data.success {
+        return None;
+    }
+    Some(Compaction {
+        ended_ms: utc::timestamp_ms(&event.timestamp)?,
+        tokens_before: event.data.pre_compaction_tokens?,
+        tokens_after: event.data.post_compaction_tokens?,
+    })
+}
+
+#[derive(Deserialize)]
+struct StepEvent {
+    data: StepData,
+    #[serde(rename = "agentId")]
+    agent_id: Option<String>,
+    timestamp: String,
+}
+
+#[derive(Deserialize)]
+struct StepData {
+    usage: StepUsage,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StepUsage {
+    model: Option<String>,
+    input_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    cache_write_tokens: Option<u64>,
+    cache_expires_at: Option<String>,
+    duration: Option<u64>,
+    tool_token_count: Option<u64>,
+    available_tool_count: Option<u64>,
+    copilot_usage: Option<CopilotUsage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopilotUsage {
+    #[serde(default)]
+    token_details: Vec<TokenDetail>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TokenDetail {
+    token_type: String,
+    token_count: u64,
+    cost_per_batch: u64,
+    batch_size: u64,
+}
+
+#[derive(Deserialize)]
+struct CompactionEvent {
+    data: CompactionData,
+    #[serde(rename = "agentId")]
+    agent_id: Option<String>,
+    timestamp: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompactionData {
+    #[serde(default)]
+    success: bool,
+    pre_compaction_tokens: Option<u64>,
+    post_compaction_tokens: Option<u64>,
+}
+
+/// How much of the end of the Event Log `main_events` reads. Telling why a
+/// Step missed the cache needs the Step before it too, and large tool output
+/// or images between the two can push that one megabytes back.
+const MAIN_EVENTS_WINDOW: u64 = 4 * 1024 * 1024;
 
 /// The whole lines in the last `window` bytes of the file at `path`.
 fn read_tail(path: &Path, window: u64) -> Option<Vec<u8>> {

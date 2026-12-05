@@ -58,7 +58,7 @@ pub fn render_cache_expiry_segment(
 }
 
 /// Idle time as `45s`, `54m`, `1h` or `1h 12m`.
-fn format_idle(seconds: u64) -> String {
+pub(super) fn format_idle(seconds: u64) -> String {
     let (hours, minutes) = (seconds / 3_600, seconds % 3_600 / 60);
     match (hours, minutes) {
         (0, 0) => format!("{seconds}s"),

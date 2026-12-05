@@ -9,6 +9,7 @@ mod config;
 mod cycle_usage;
 mod db;
 mod events;
+mod flash;
 mod git;
 mod github;
 mod icons;
@@ -22,6 +23,7 @@ mod segments;
 mod spend;
 mod state;
 mod theme;
+mod utc;
 mod worker;
 
 use cli::Cli;
@@ -33,6 +35,7 @@ use segments::branch_size::{self as branch_size_segment, render_branch_size_segm
 use segments::cache::{self, render_cache_segment};
 use segments::cache_expiry::{self, render_cache_expiry_segment};
 use segments::cycle_cost::{self, render_cycle_cost_segment};
+use segments::flash::{self as flash_segment, render_flash_segment};
 use segments::fusion::{self, render_fusion_segment};
 use segments::model::{self, render_model_segment};
 use segments::month_cost::{self, render_month_cost_segment};
@@ -307,6 +310,21 @@ fn main() {
         None
     };
 
+    let recent_flash = if flash_segment::is_visible(&segments, &config.flash)
+        && let Some(dir) = input.transcript_path.as_deref()
+    {
+        flash::current(
+            &events::main_events(Path::new(dir)),
+            github::current_timestamp(),
+            flash::Rule {
+                min_tokens: config.flash.min_tokens,
+                visible_seconds: config.flash.visible_seconds,
+            },
+        )
+    } else {
+        None
+    };
+
     let fusion_routing = if config.fusion.enabled
         && segments::is_listed(&segments, fusion::NAME)
         && matches!(
@@ -465,6 +483,16 @@ fn main() {
                     tool_usage,
                     &input.context_window,
                     &config.tool_overhead,
+                    config.icon_set,
+                    &palette,
+                ) {
+                    rendered_segments.push(s);
+                }
+            }
+            flash_segment::NAME => {
+                if let Some(s) = render_flash_segment(
+                    recent_flash.as_ref(),
+                    &config.flash,
                     config.icon_set,
                     &palette,
                 ) {

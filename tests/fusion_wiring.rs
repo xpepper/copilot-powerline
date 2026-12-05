@@ -1,17 +1,9 @@
 mod common;
 
-use common::{Sandbox, assert_shows};
+use common::{PLAIN, Sandbox, assert_shows};
 use serde_json::{Value, json};
 use std::fs;
 
-const PLAIN: [&str; 6] = [
-    "--style",
-    "plain",
-    "--icon-set",
-    "plain",
-    "--theme",
-    "plain",
-];
 const LISTED: &str = "segments = [\"tokens\", \"fusion\"]\n";
 
 fn event(kind: &str, data: Value) -> Value {
