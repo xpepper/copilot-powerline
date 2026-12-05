@@ -240,35 +240,6 @@ mod tests {
         assert!(rendered.contains("#50"));
     }
 
-    fn reviewed_pr(
-        review_state: Option<ReviewState>,
-        unresolved: Option<(u32, bool)>,
-    ) -> PullRequestInfo {
-        PullRequestInfo {
-            number: 50,
-            url: "https://github.com/xpepper/copilot-powerline/pull/50".to_string(),
-            review_state,
-            unresolved_threads: unresolved.map(|(count, more)| UnresolvedThreads { count, more }),
-        }
-    }
-
-    /// A config with both review switches on, as they are off by default.
-    fn reviews_shown() -> PrConfig {
-        PrConfig {
-            show_review_state: true,
-            show_unresolved: true,
-            ..Default::default()
-        }
-    }
-
-    /// A config without hyperlinks, so the number is `{colour}#50{reset}`.
-    fn colour_only() -> PrConfig {
-        PrConfig {
-            hyperlinks: false,
-            ..Default::default()
-        }
-    }
-
     #[test]
     fn test_render_pr_colours_the_number_by_review_state_and_adds_no_words_by_default() {
         let cfg = colour_only();
@@ -454,5 +425,36 @@ mod tests {
             ..Default::default()
         };
         assert!(!is_visible(&names(&["pr"]), &cfg));
+    }
+
+    // Helpers.
+
+    fn reviewed_pr(
+        review_state: Option<ReviewState>,
+        unresolved: Option<(u32, bool)>,
+    ) -> PullRequestInfo {
+        PullRequestInfo {
+            number: 50,
+            url: "https://github.com/xpepper/copilot-powerline/pull/50".to_string(),
+            review_state,
+            unresolved_threads: unresolved.map(|(count, more)| UnresolvedThreads { count, more }),
+        }
+    }
+
+    /// A config with both review switches on, as they are off by default.
+    fn reviews_shown() -> PrConfig {
+        PrConfig {
+            show_review_state: true,
+            show_unresolved: true,
+            ..Default::default()
+        }
+    }
+
+    /// A config without hyperlinks, so the number is `{colour}#50{reset}`.
+    fn colour_only() -> PrConfig {
+        PrConfig {
+            hyperlinks: false,
+            ..Default::default()
+        }
     }
 }

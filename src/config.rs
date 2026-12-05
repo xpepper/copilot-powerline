@@ -1022,22 +1022,6 @@ mod tests {
         assert!("sideways".parse::<DisplayMode>().is_err());
     }
 
-    /// Paths of keys in `example` that do not exist in `known`.
-    fn unknown_keys(example: &toml::Table, known: &toml::Table, path: &str) -> Vec<String> {
-        let mut unknown = Vec::new();
-        for (key, value) in example {
-            let key_path = format!("{path}{key}");
-            match (value, known.get(key)) {
-                (_, None) => unknown.push(key_path),
-                (toml::Value::Table(sub), Some(toml::Value::Table(known_sub))) => {
-                    unknown.extend(unknown_keys(sub, known_sub, &format!("{key_path}.")));
-                }
-                _ => {}
-            }
-        }
-        unknown
-    }
-
     /// Unknown keys are silently ignored when parsing, so a typo or a
     /// renamed option in the shipped example would go unnoticed.
     #[test]
@@ -1071,6 +1055,55 @@ mod tests {
 
         let example: toml::Table = toml::from_str(example).unwrap();
         assert_eq!(unknown_keys(&example, &known, ""), Vec::<String>::new());
+    }
+
+    /// The example annotates each option with `(default: X)`. Nothing else
+    /// ties that text to `Config::default()`, so a changed default would
+    /// leave a stale comment behind.
+    #[test]
+    fn test_example_config_default_comments_match_the_defaults() {
+        let defaults: toml::Table =
+            toml::from_str(&Config::default().to_toml_string().unwrap()).unwrap();
+
+        let mismatches: Vec<String> =
+            documented_defaults(include_str!("../examples/powerline.toml"))
+                .into_iter()
+                .filter_map(|option| {
+                    let table = match &option.section {
+                        Some(name) => defaults.get(name).and_then(|t| t.as_table()),
+                        None => Some(&defaults),
+                    };
+                    let actual = table.and_then(|t| t.get(&option.key));
+                    (actual != option.documented.as_ref()).then(|| {
+                        format!(
+                            "{}.{}: comment says {:?}, default is {actual:?}",
+                            option.section.as_deref().unwrap_or(""),
+                            option.key,
+                            option.documented
+                        )
+                    })
+                })
+                .collect();
+
+        assert_eq!(mismatches, Vec::<String>::new());
+    }
+
+    // Helpers.
+
+    /// Paths of keys in `example` that do not exist in `known`.
+    fn unknown_keys(example: &toml::Table, known: &toml::Table, path: &str) -> Vec<String> {
+        let mut unknown = Vec::new();
+        for (key, value) in example {
+            let key_path = format!("{path}{key}");
+            match (value, known.get(key)) {
+                (_, None) => unknown.push(key_path),
+                (toml::Value::Table(sub), Some(toml::Value::Table(known_sub))) => {
+                    unknown.extend(unknown_keys(sub, known_sub, &format!("{key_path}.")));
+                }
+                _ => {}
+            }
+        }
+        unknown
     }
 
     /// One `key = value  # ... (default: X)` line of the example config.
@@ -1126,36 +1159,5 @@ mod tests {
             });
         }
         found
-    }
-
-    /// The example annotates each option with `(default: X)`. Nothing else
-    /// ties that text to `Config::default()`, so a changed default would
-    /// leave a stale comment behind.
-    #[test]
-    fn test_example_config_default_comments_match_the_defaults() {
-        let defaults: toml::Table =
-            toml::from_str(&Config::default().to_toml_string().unwrap()).unwrap();
-
-        let mismatches: Vec<String> =
-            documented_defaults(include_str!("../examples/powerline.toml"))
-                .into_iter()
-                .filter_map(|option| {
-                    let table = match &option.section {
-                        Some(name) => defaults.get(name).and_then(|t| t.as_table()),
-                        None => Some(&defaults),
-                    };
-                    let actual = table.and_then(|t| t.get(&option.key));
-                    (actual != option.documented.as_ref()).then(|| {
-                        format!(
-                            "{}.{}: comment says {:?}, default is {actual:?}",
-                            option.section.as_deref().unwrap_or(""),
-                            option.key,
-                            option.documented
-                        )
-                    })
-                })
-                .collect();
-
-        assert_eq!(mismatches, Vec::<String>::new());
     }
 }

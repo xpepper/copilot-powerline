@@ -715,141 +715,6 @@ mod tests {
     use std::time::Duration;
     use tempfile::TempDir;
 
-    // The lines the examples are written with.
-
-    /// A main-agent Usage Record line, shaped like Copilot CLI 1.0.98 writes it.
-    fn main_record(tool_tokens: u64) -> String {
-        format!(
-            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","initiator":"agent","toolTokenCount":{tool_tokens},"availableToolCount":45}}}},"id":"a1","parentId":"a0","timestamp":"2026-10-18T10:00:00.000Z"}}"#
-        )
-    }
-
-    /// A sub-agent Usage Record line: same shape, plus a top-level `agentId`.
-    fn sub_agent_record(tool_tokens: u64) -> String {
-        format!(
-            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","initiator":"sub-agent","toolTokenCount":{tool_tokens},"availableToolCount":43}}}},"id":"b1","parentId":"b0","timestamp":"2026-10-18T10:00:05.000Z","agentId":"9b2dbb13-730f-4cb3-b88c-740acc684772"}}"#
-        )
-    }
-
-    /// A main-agent Usage Record line with every field a Step is read from,
-    /// which ended at `time` (`HH:MM:SS` on the test day).
-    fn step_line(time: &str, tool_tokens: u64) -> String {
-        format!(
-            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","inputTokens":120000,"cacheReadTokens":100000,"cacheWriteTokens":20000,"duration":5000,"toolTokenCount":{tool_tokens},"availableToolCount":69,"copilotUsage":{{"tokenDetails":[{{"tokenType":"input","tokenCount":20000,"costPerBatch":200000000000,"batchSize":1000000}}]}}}}}},"id":"a1","parentId":"a0","timestamp":"2026-10-18T{time}.000Z"}}"#
-        )
-    }
-
-    /// A successful compaction line that ended at `time`.
-    fn compaction_line(time: &str) -> String {
-        format!(
-            r#"{{"type":"session.compaction_complete","data":{{"success":true,"preCompactionTokens":164036,"postCompactionTokens":50983}},"timestamp":"2026-10-18T{time}.000Z"}}"#
-        )
-    }
-
-    /// A line of another event type, `len` bytes of padding long.
-    fn filler(len: usize) -> String {
-        format!(
-            r#"{{"type":"hook.start","data":{{"pad":"{}"}}}}"#,
-            "x".repeat(len)
-        )
-    }
-
-    fn resolved(id: &str, pattern: &str) -> String {
-        format!(
-            r#"{{"type":"session.fusion_resolved","data":{{"fusionId":"{id}","pattern":"{pattern}"}}}}"#
-        )
-    }
-
-    fn completed(id: &str, pattern: &str) -> String {
-        format!(
-            r#"{{"type":"session.fusion_completed","data":{{"fusionId":"{id}","pattern":"{pattern}","finalSourceModel":"m-{id}","outcome":"ok"}}}}"#
-        )
-    }
-
-    fn fusion_usage(id: &str, pattern: &str) -> String {
-        format!(
-            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"m-{id}","fusion":{{"fusionId":"{id}","pattern":"{pattern}","phaseKind":"primary"}}}}}}}}"#
-        )
-    }
-
-    const MODEL_CHANGE: &str = r#"{"type":"session.model_change","data":{}}"#;
-
-    // The reader, used the way a Refresh uses it.
-
-    /// A session directory whose `events.jsonl` holds `lines`.
-    fn session_dir(lines: &[String]) -> TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("events.jsonl"), lines.join("\n") + "\n").unwrap();
-        dir
-    }
-
-    /// Where the summaries of the session in `dir` are saved between Refreshes.
-    fn saved_at(dir: &Path) -> PathBuf {
-        dir.join("summary.json")
-    }
-
-    /// One Refresh of the session in `dir` at 10:10:00, keeping 90 s of main events.
-    fn refresh(dir: &Path) -> Summary {
-        read(Some(&saved_at(dir)), dir, now(), 90).unwrap()
-    }
-
-    /// What one Refresh makes of a session whose Event Log holds exactly `lines`.
-    fn summary_of(lines: &[String]) -> Summary {
-        refresh(session_dir(lines).path())
-    }
-
-    /// Appends `line` to the session's Event Log.
-    fn append(dir: &Path, line: &str) {
-        let mut log = fs::OpenOptions::new()
-            .append(true)
-            .open(dir.join("events.jsonl"))
-            .unwrap();
-        log.write_all(format!("{line}\n").as_bytes()).unwrap();
-    }
-
-    /// The Fusion routing after one Refresh of a session whose Event Log
-    /// holds `lines`.
-    fn routing(lines: &[String]) -> Option<FusionRouting> {
-        summary_of(lines).fusion.routing().cloned()
-    }
-
-    fn usage(tool_tokens: u64) -> Option<UsageRecord> {
-        Some(UsageRecord { tool_tokens })
-    }
-
-    /// Unix milliseconds of `time` (`HH:MM:SS` on the test day).
-    fn at(time: &str) -> u64 {
-        utc::timestamp_ms(&format!("2026-10-18T{time}.000Z")).unwrap()
-    }
-
-    /// The test day's 10:10:00, the `now` of the examples, in Unix seconds.
-    fn now() -> u64 {
-        at("10:10:00") / 1_000
-    }
-
-    /// The Step on a record line, as the reader folds it.
-    fn event_of(line: &str) -> MainEvent {
-        MainEvent::Step(main_step(line.as_bytes()).unwrap())
-    }
-
-    /// A Step that ended at `time`, with 12,829 tool tokens.
-    fn step(time: &str) -> MainEvent {
-        event_of(&step_line(time, 12_829))
-    }
-
-    /// The successful compaction that ended at `time`.
-    fn compaction(time: &str) -> MainEvent {
-        MainEvent::Compaction(main_compaction(compaction_line(time).as_bytes()).unwrap())
-    }
-
-    /// The Step of a `step` event, to compare it with `previous`.
-    fn the_step(event: MainEvent) -> Step {
-        match event {
-            MainEvent::Step(step) => step,
-            MainEvent::Compaction(_) => unreachable!("not a Step"),
-        }
-    }
-
     // What is read of the Usage Records.
 
     #[test]
@@ -1450,5 +1315,142 @@ mod tests {
         assert_eq!(recent.events, []);
         assert_eq!(recent.previous, None);
         assert!(recent.compacted_since_previous);
+    }
+
+    // Helpers.
+
+    // The lines the examples are written with.
+
+    /// A main-agent Usage Record line, shaped like Copilot CLI 1.0.98 writes it.
+    fn main_record(tool_tokens: u64) -> String {
+        format!(
+            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","initiator":"agent","toolTokenCount":{tool_tokens},"availableToolCount":45}}}},"id":"a1","parentId":"a0","timestamp":"2026-10-18T10:00:00.000Z"}}"#
+        )
+    }
+
+    /// A sub-agent Usage Record line: same shape, plus a top-level `agentId`.
+    fn sub_agent_record(tool_tokens: u64) -> String {
+        format!(
+            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","initiator":"sub-agent","toolTokenCount":{tool_tokens},"availableToolCount":43}}}},"id":"b1","parentId":"b0","timestamp":"2026-10-18T10:00:05.000Z","agentId":"9b2dbb13-730f-4cb3-b88c-740acc684772"}}"#
+        )
+    }
+
+    /// A main-agent Usage Record line with every field a Step is read from,
+    /// which ended at `time` (`HH:MM:SS` on the test day).
+    fn step_line(time: &str, tool_tokens: u64) -> String {
+        format!(
+            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","inputTokens":120000,"cacheReadTokens":100000,"cacheWriteTokens":20000,"duration":5000,"toolTokenCount":{tool_tokens},"availableToolCount":69,"copilotUsage":{{"tokenDetails":[{{"tokenType":"input","tokenCount":20000,"costPerBatch":200000000000,"batchSize":1000000}}]}}}}}},"id":"a1","parentId":"a0","timestamp":"2026-10-18T{time}.000Z"}}"#
+        )
+    }
+
+    /// A successful compaction line that ended at `time`.
+    fn compaction_line(time: &str) -> String {
+        format!(
+            r#"{{"type":"session.compaction_complete","data":{{"success":true,"preCompactionTokens":164036,"postCompactionTokens":50983}},"timestamp":"2026-10-18T{time}.000Z"}}"#
+        )
+    }
+
+    /// A line of another event type, `len` bytes of padding long.
+    fn filler(len: usize) -> String {
+        format!(
+            r#"{{"type":"hook.start","data":{{"pad":"{}"}}}}"#,
+            "x".repeat(len)
+        )
+    }
+
+    fn resolved(id: &str, pattern: &str) -> String {
+        format!(
+            r#"{{"type":"session.fusion_resolved","data":{{"fusionId":"{id}","pattern":"{pattern}"}}}}"#
+        )
+    }
+
+    fn completed(id: &str, pattern: &str) -> String {
+        format!(
+            r#"{{"type":"session.fusion_completed","data":{{"fusionId":"{id}","pattern":"{pattern}","finalSourceModel":"m-{id}","outcome":"ok"}}}}"#
+        )
+    }
+
+    fn fusion_usage(id: &str, pattern: &str) -> String {
+        format!(
+            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"m-{id}","fusion":{{"fusionId":"{id}","pattern":"{pattern}","phaseKind":"primary"}}}}}}}}"#
+        )
+    }
+
+    const MODEL_CHANGE: &str = r#"{"type":"session.model_change","data":{}}"#;
+
+    // The reader, used the way a Refresh uses it.
+
+    /// A session directory whose `events.jsonl` holds `lines`.
+    fn session_dir(lines: &[String]) -> TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("events.jsonl"), lines.join("\n") + "\n").unwrap();
+        dir
+    }
+
+    /// Where the summaries of the session in `dir` are saved between Refreshes.
+    fn saved_at(dir: &Path) -> PathBuf {
+        dir.join("summary.json")
+    }
+
+    /// One Refresh of the session in `dir` at 10:10:00, keeping 90 s of main events.
+    fn refresh(dir: &Path) -> Summary {
+        read(Some(&saved_at(dir)), dir, now(), 90).unwrap()
+    }
+
+    /// What one Refresh makes of a session whose Event Log holds exactly `lines`.
+    fn summary_of(lines: &[String]) -> Summary {
+        refresh(session_dir(lines).path())
+    }
+
+    /// Appends `line` to the session's Event Log.
+    fn append(dir: &Path, line: &str) {
+        let mut log = fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join("events.jsonl"))
+            .unwrap();
+        log.write_all(format!("{line}\n").as_bytes()).unwrap();
+    }
+
+    /// The Fusion routing after one Refresh of a session whose Event Log
+    /// holds `lines`.
+    fn routing(lines: &[String]) -> Option<FusionRouting> {
+        summary_of(lines).fusion.routing().cloned()
+    }
+
+    fn usage(tool_tokens: u64) -> Option<UsageRecord> {
+        Some(UsageRecord { tool_tokens })
+    }
+
+    /// Unix milliseconds of `time` (`HH:MM:SS` on the test day).
+    fn at(time: &str) -> u64 {
+        utc::timestamp_ms(&format!("2026-10-18T{time}.000Z")).unwrap()
+    }
+
+    /// The test day's 10:10:00, the `now` of the examples, in Unix seconds.
+    fn now() -> u64 {
+        at("10:10:00") / 1_000
+    }
+
+    /// The Step on a record line, as the reader folds it.
+    fn event_of(line: &str) -> MainEvent {
+        MainEvent::Step(main_step(line.as_bytes()).unwrap())
+    }
+
+    /// A Step that ended at `time`, with 12,829 tool tokens.
+    fn step(time: &str) -> MainEvent {
+        event_of(&step_line(time, 12_829))
+    }
+
+    /// The successful compaction that ended at `time`.
+    fn compaction(time: &str) -> MainEvent {
+        MainEvent::Compaction(main_compaction(compaction_line(time).as_bytes()).unwrap())
+    }
+
+    /// The Step of a `step` event, to compare it with `previous`.
+    fn the_step(event: MainEvent) -> Step {
+        match event {
+            MainEvent::Step(step) => step,
+            MainEvent::Compaction(_) => unreachable!("not a Step"),
+        }
     }
 }

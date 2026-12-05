@@ -78,22 +78,6 @@ mod tests {
     use super::*;
     use crate::segments::names;
 
-    const MISS: Miss = Miss {
-        tokens: 32_000,
-        written: true,
-        nano_aiu: Some(8_000_000_000),
-        cause: None,
-    };
-
-    fn render(flash: &Flash, config: &FlashConfig) -> Option<String> {
-        render_flash_segment(
-            Some(flash),
-            config,
-            IconSet::Plain,
-            &Palette::for_theme("plain"),
-        )
-    }
-
     #[test]
     fn test_leaves_out_an_unknown_price() {
         let miss = Flash::Miss(Miss {
@@ -105,15 +89,6 @@ mod tests {
             render(&miss, &FlashConfig::default()).as_deref(),
             Some("Flash: wrote 32k · model switch")
         );
-    }
-
-    /// The text for a miss priced at `nano_aiu`.
-    fn priced(nano_aiu: u64) -> Option<String> {
-        let miss = Flash::Miss(Miss {
-            nano_aiu: Some(nano_aiu),
-            ..MISS
-        });
-        render(&miss, &FlashConfig::default())
     }
 
     #[test]
@@ -165,5 +140,32 @@ mod tests {
         assert!(is_visible(&names(&["flash"]), &on));
         assert!(!is_visible(&names(&["flash"]), &off));
         assert!(!is_visible(&names(&["tokens"]), &on));
+    }
+
+    // Helpers.
+
+    const MISS: Miss = Miss {
+        tokens: 32_000,
+        written: true,
+        nano_aiu: Some(8_000_000_000),
+        cause: None,
+    };
+
+    fn render(flash: &Flash, config: &FlashConfig) -> Option<String> {
+        render_flash_segment(
+            Some(flash),
+            config,
+            IconSet::Plain,
+            &Palette::for_theme("plain"),
+        )
+    }
+
+    /// The text for a miss priced at `nano_aiu`.
+    fn priced(nano_aiu: u64) -> Option<String> {
+        let miss = Flash::Miss(Miss {
+            nano_aiu: Some(nano_aiu),
+            ..MISS
+        });
+        render(&miss, &FlashConfig::default())
     }
 }

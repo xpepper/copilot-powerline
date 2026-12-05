@@ -73,40 +73,6 @@ mod tests {
     use super::*;
     use crate::segments::names;
 
-    fn plain() -> Palette {
-        Palette::for_theme("plain")
-    }
-
-    fn alert_above(lines: u64) -> BranchSizeConfig {
-        BranchSizeConfig {
-            alert_above_lines: Some(lines),
-            ..Default::default()
-        }
-    }
-
-    fn size(added: u64, removed: u64, files: u64) -> BranchSize {
-        BranchSize {
-            default_branch: "main".to_string(),
-            committed: DiffStat {
-                added,
-                removed,
-                files,
-            },
-            uncommitted: DiffStat::default(),
-        }
-    }
-
-    fn with_uncommitted(size: BranchSize, added: u64, removed: u64, files: u64) -> BranchSize {
-        BranchSize {
-            uncommitted: DiffStat {
-                added,
-                removed,
-                files,
-            },
-            ..size
-        }
-    }
-
     #[test]
     fn test_shows_lines_and_files_against_the_default_branch() {
         let size = size(420, 80, 12);
@@ -368,5 +334,41 @@ mod tests {
         let visible = is_visible(&names(&["branch_size"]), &cfg);
 
         assert!(!visible);
+    }
+
+    // Helpers.
+
+    fn plain() -> Palette {
+        Palette::for_theme("plain")
+    }
+
+    fn alert_above(lines: u64) -> BranchSizeConfig {
+        BranchSizeConfig {
+            alert_above_lines: Some(lines),
+            ..Default::default()
+        }
+    }
+
+    fn size(added: u64, removed: u64, files: u64) -> BranchSize {
+        BranchSize {
+            default_branch: "main".to_string(),
+            committed: DiffStat {
+                added,
+                removed,
+                files,
+            },
+            uncommitted: DiffStat::default(),
+        }
+    }
+
+    fn with_uncommitted(size: BranchSize, added: u64, removed: u64, files: u64) -> BranchSize {
+        BranchSize {
+            uncommitted: DiffStat {
+                added,
+                removed,
+                files,
+            },
+            ..size
+        }
     }
 }

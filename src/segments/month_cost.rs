@@ -106,13 +106,6 @@ mod tests {
         assert_eq!(rendered, "Month: $259.38 (25938 AIC)");
     }
 
-    fn with_limit(usd: f64) -> MonthCostConfig {
-        MonthCostConfig {
-            alert_above_usd: Some(usd),
-            ..Default::default()
-        }
-    }
-
     #[test]
     fn test_month_cost_at_limit_is_not_flagged() {
         let p = Palette::for_theme("plain");
@@ -152,5 +145,14 @@ mod tests {
             render_month_cost_segment(25_938_000_000_000, &cfg, IconSet::Plain, &p).unwrap();
         assert!(rendered.contains(&format!("{}$259.38{}", p.spend, p.reset)));
         assert!(!rendered.contains("💸"));
+    }
+
+    // Helpers.
+
+    fn with_limit(usd: f64) -> MonthCostConfig {
+        MonthCostConfig {
+            alert_above_usd: Some(usd),
+            ..Default::default()
+        }
     }
 }

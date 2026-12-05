@@ -10,32 +10,6 @@ use common::{PLAIN, Sandbox, Session, assert_shows};
 use serde_json::{Value, json};
 use std::fs;
 
-/// A main-agent Usage Record line with the given tool definition size.
-fn usage_record(tool_tokens: u64) -> String {
-    format!(
-        r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","initiator":"agent","toolTokenCount":{tool_tokens},"availableToolCount":45}}}},"id":"a1","parentId":"a0","timestamp":"2026-10-18T10:00:00.000Z"}}"#
-    )
-}
-
-/// The payload fields besides the Session's own.
-fn context() -> Value {
-    json!({
-        "context_window": {
-            "current_context_tokens": 140000,
-            "displayed_context_limit": 200000,
-            "current_context_used_percentage": 70
-        },
-        "ai_used": { "total_nano_aiu": 0 }
-    })
-}
-
-/// A Session with `config` whose Event Log holds `lines`.
-fn session(config: &str, lines: &[String]) -> Session {
-    Session::new(config, lines, context())
-}
-
-const LISTED: &str = "segments = [\"tokens\", \"tool_overhead\"]\n";
-
 #[test]
 fn test_shows_the_tool_overhead_from_the_event_log() {
     let line = session(LISTED, &[usage_record(68_000)]).refresh();
@@ -133,3 +107,31 @@ fn test_reads_the_event_log_without_a_session_id() {
     let kept = session.sandbox.state_files("events_");
     assert!(kept.is_empty(), "nothing names the summaries by: {kept:?}");
 }
+
+// Helpers.
+
+/// A main-agent Usage Record line with the given tool definition size.
+fn usage_record(tool_tokens: u64) -> String {
+    format!(
+        r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","initiator":"agent","toolTokenCount":{tool_tokens},"availableToolCount":45}}}},"id":"a1","parentId":"a0","timestamp":"2026-10-18T10:00:00.000Z"}}"#
+    )
+}
+
+/// The payload fields besides the Session's own.
+fn context() -> Value {
+    json!({
+        "context_window": {
+            "current_context_tokens": 140000,
+            "displayed_context_limit": 200000,
+            "current_context_used_percentage": 70
+        },
+        "ai_used": { "total_nano_aiu": 0 }
+    })
+}
+
+/// A Session with `config` whose Event Log holds `lines`.
+fn session(config: &str, lines: &[String]) -> Session {
+    Session::new(config, lines, context())
+}
+
+const LISTED: &str = "segments = [\"tokens\", \"tool_overhead\"]\n";

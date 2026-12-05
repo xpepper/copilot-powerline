@@ -7,10 +7,6 @@ mod common;
 use common::{Sandbox, assert_shows};
 use std::fs;
 
-fn stderr(output: &std::process::Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
 #[test]
 fn test_init_writes_a_config_the_binary_reads_back() {
     let sandbox = Sandbox::new();
@@ -92,4 +88,10 @@ fn test_init_does_not_write_through_a_dangling_symlink() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stderr(&output).contains("already exists"));
     assert!(!destination.exists(), "wrote through the symlink");
+}
+
+// Helpers.
+
+fn stderr(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
 }

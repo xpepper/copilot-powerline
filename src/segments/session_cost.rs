@@ -179,13 +179,6 @@ mod tests {
         assert!(rendered.contains(&format!("{}$0.80{}", p.tokens_alert, p.reset)));
     }
 
-    fn with_limit(usd: f64) -> CostConfig {
-        CostConfig {
-            alert_above_usd: Some(usd),
-            ..Default::default()
-        }
-    }
-
     #[test]
     fn test_spend_under_limit_is_not_flagged() {
         let p = Palette::for_theme("plain");
@@ -329,5 +322,14 @@ mod tests {
             ..Default::default()
         };
         assert!(needs_spike_check(&names(&["session_cost"]), &cfg));
+    }
+
+    // Helpers.
+
+    fn with_limit(usd: f64) -> CostConfig {
+        CostConfig {
+            alert_above_usd: Some(usd),
+            ..Default::default()
+        }
     }
 }

@@ -73,17 +73,6 @@ mod tests {
     use super::*;
     use crate::segments::names;
 
-    fn ctx_with(tokens: u64) -> ContextWindow {
-        ContextWindow {
-            current_context_tokens: Some(tokens),
-            ..Default::default()
-        }
-    }
-
-    fn render(ctx: &ContextWindow, idle: Option<u64>, cfg: &CacheExpiryConfig) -> Option<String> {
-        render_cache_expiry_segment(ctx, idle, cfg, IconSet::Plain, &Palette::for_theme("plain"))
-    }
-
     #[test]
     fn test_reminds_after_thirty_idle_minutes() {
         let cfg = CacheExpiryConfig::default();
@@ -191,5 +180,18 @@ mod tests {
             ..Default::default()
         };
         assert!(!is_visible(&names(&["cache_expiry"]), &cfg));
+    }
+
+    // Helpers.
+
+    fn ctx_with(tokens: u64) -> ContextWindow {
+        ContextWindow {
+            current_context_tokens: Some(tokens),
+            ..Default::default()
+        }
+    }
+
+    fn render(ctx: &ContextWindow, idle: Option<u64>, cfg: &CacheExpiryConfig) -> Option<String> {
+        render_cache_expiry_segment(ctx, idle, cfg, IconSet::Plain, &Palette::for_theme("plain"))
     }
 }

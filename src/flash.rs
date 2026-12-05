@@ -133,76 +133,6 @@ fn cause_of(step: &Step, previous: &Step) -> Option<Cause> {
 mod tests {
     use super::*;
 
-    const NOW: u64 = 1_000_000;
-    const RULE: Rule = Rule {
-        min_tokens: 20_000,
-        visible_seconds: 90,
-    };
-
-    /// A warm Step that ended `ago` seconds before `NOW`, with `uncached`
-    /// tokens costing `nano_aiu`.
-    fn step(ago: u64, uncached: u64, nano_aiu: u64) -> Step {
-        Step {
-            ended_ms: (NOW - ago) * 1_000,
-            duration_ms: 5_000,
-            model: "claude-sonnet-5.5".to_string(),
-            input_tokens: 100_000 + uncached,
-            cache_read_tokens: 100_000,
-            cache_write_tokens: uncached,
-            cache_expires_ms: Some((NOW - ago + 300) * 1_000),
-            tool_tokens: 12_000,
-            available_tools: Some(69),
-            uncached_nano_aiu: Some(nano_aiu),
-        }
-    }
-
-    fn compaction(ago: u64, before: u64) -> MainEvent {
-        MainEvent::Compaction(Compaction {
-            ended_ms: (NOW - ago) * 1_000,
-            tokens_before: before,
-            tokens_after: 50_000,
-        })
-    }
-
-    /// The kept events of the examples: a first Step long past as the one
-    /// they are compared with, then `events`.
-    fn kept(events: Vec<MainEvent>) -> RecentEvents {
-        RecentEvents {
-            previous: Some(step(10_000, 0, 0)),
-            compacted_since_previous: false,
-            events,
-        }
-    }
-
-    /// The `current` event after a first Step that is long past.
-    fn shown(events: Vec<MainEvent>) -> Option<Flash> {
-        current(&kept(events), NOW, RULE)
-    }
-
-    fn shown_miss(events: Vec<MainEvent>) -> Option<Miss> {
-        match shown(events)? {
-            Flash::Miss(miss) => Some(miss),
-            Flash::Compaction { .. } => None,
-        }
-    }
-
-    fn miss_tokens(events: Vec<MainEvent>) -> Option<u64> {
-        shown_miss(events).map(|miss| miss.tokens)
-    }
-
-    /// The cause of a miss on `next` after `previous`.
-    fn cause(previous: Step, next: Step) -> Option<Cause> {
-        let recent = RecentEvents {
-            previous: Some(previous),
-            events: vec![MainEvent::Step(next)],
-            ..Default::default()
-        };
-        match current(&recent, NOW, RULE)? {
-            Flash::Miss(miss) => miss.cause,
-            Flash::Compaction { .. } => None,
-        }
-    }
-
     #[test]
     fn test_an_event_stays_for_the_visible_window() {
         let miss = |ago| vec![MainEvent::Step(step(ago, 30_000, 1))];
@@ -360,5 +290,77 @@ mod tests {
             ..step(10, 30_000, 1)
         };
         assert_eq!(cause(step(40, 0, 0), more_tools), Some(Cause::ToolsChanged));
+    }
+
+    // Helpers.
+
+    const NOW: u64 = 1_000_000;
+    const RULE: Rule = Rule {
+        min_tokens: 20_000,
+        visible_seconds: 90,
+    };
+
+    /// A warm Step that ended `ago` seconds before `NOW`, with `uncached`
+    /// tokens costing `nano_aiu`.
+    fn step(ago: u64, uncached: u64, nano_aiu: u64) -> Step {
+        Step {
+            ended_ms: (NOW - ago) * 1_000,
+            duration_ms: 5_000,
+            model: "claude-sonnet-5.5".to_string(),
+            input_tokens: 100_000 + uncached,
+            cache_read_tokens: 100_000,
+            cache_write_tokens: uncached,
+            cache_expires_ms: Some((NOW - ago + 300) * 1_000),
+            tool_tokens: 12_000,
+            available_tools: Some(69),
+            uncached_nano_aiu: Some(nano_aiu),
+        }
+    }
+
+    fn compaction(ago: u64, before: u64) -> MainEvent {
+        MainEvent::Compaction(Compaction {
+            ended_ms: (NOW - ago) * 1_000,
+            tokens_before: before,
+            tokens_after: 50_000,
+        })
+    }
+
+    /// The kept events of the examples: a first Step long past as the one
+    /// they are compared with, then `events`.
+    fn kept(events: Vec<MainEvent>) -> RecentEvents {
+        RecentEvents {
+            previous: Some(step(10_000, 0, 0)),
+            compacted_since_previous: false,
+            events,
+        }
+    }
+
+    /// The `current` event after a first Step that is long past.
+    fn shown(events: Vec<MainEvent>) -> Option<Flash> {
+        current(&kept(events), NOW, RULE)
+    }
+
+    fn shown_miss(events: Vec<MainEvent>) -> Option<Miss> {
+        match shown(events)? {
+            Flash::Miss(miss) => Some(miss),
+            Flash::Compaction { .. } => None,
+        }
+    }
+
+    fn miss_tokens(events: Vec<MainEvent>) -> Option<u64> {
+        shown_miss(events).map(|miss| miss.tokens)
+    }
+
+    /// The cause of a miss on `next` after `previous`.
+    fn cause(previous: Step, next: Step) -> Option<Cause> {
+        let recent = RecentEvents {
+            previous: Some(previous),
+            events: vec![MainEvent::Step(next)],
+            ..Default::default()
+        };
+        match current(&recent, NOW, RULE)? {
+            Flash::Miss(miss) => miss.cause,
+            Flash::Compaction { .. } => None,
+        }
     }
 }

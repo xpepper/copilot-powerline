@@ -41,18 +41,6 @@ mod tests {
     use crate::config::IconSet;
     use crate::segments::names;
 
-    fn usage(credits: f64) -> CycleUsage {
-        CycleUsage {
-            credits,
-            resets_at: 1_793_491_200,
-        }
-    }
-
-    fn render(credits: f64, cfg: &CycleCostConfig, icon_set: IconSet) -> Option<String> {
-        let p = Palette::for_theme("plain");
-        render_cycle_cost_segment(Some(&usage(credits)), cfg, icon_set, &p)
-    }
-
     #[test]
     fn test_cycle_cost_in_usd() {
         let cfg = CycleCostConfig::default();
@@ -165,5 +153,19 @@ mod tests {
             ..Default::default()
         };
         assert!(!is_visible(&names(&["cycle_cost"]), &cfg));
+    }
+
+    // Helpers.
+
+    fn usage(credits: f64) -> CycleUsage {
+        CycleUsage {
+            credits,
+            resets_at: 1_793_491_200,
+        }
+    }
+
+    fn render(credits: f64, cfg: &CycleCostConfig, icon_set: IconSet) -> Option<String> {
+        let p = Palette::for_theme("plain");
+        render_cycle_cost_segment(Some(&usage(credits)), cfg, icon_set, &p)
     }
 }

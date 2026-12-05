@@ -38,13 +38,6 @@ pub fn render_model_segment(
 mod tests {
     use super::*;
 
-    fn model(id: Option<&str>, display_name: Option<&str>) -> ModelInfo {
-        ModelInfo {
-            id: id.map(String::from),
-            display_name: display_name.map(String::from),
-        }
-    }
-
     #[test]
     fn test_model_shows_display_name() {
         let m = model(Some("claude-sonnet-4.5"), Some("Claude Sonnet 4.5"));
@@ -94,5 +87,14 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         assert!(render_model_segment(Some(&m), &cfg, IconSet::Plain, &p).is_none());
+    }
+
+    // Helpers.
+
+    fn model(id: Option<&str>, display_name: Option<&str>) -> ModelInfo {
+        ModelInfo {
+            id: id.map(String::from),
+            display_name: display_name.map(String::from),
+        }
     }
 }
