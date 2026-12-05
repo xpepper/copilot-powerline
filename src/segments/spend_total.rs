@@ -28,8 +28,10 @@ pub fn render(icon: &str, aic: f64, total: &SpendTotal, palette: &Palette) -> St
             ("", palette.spend)
         };
     let cost_str = format!(
-        "{}{}{:.*}{}",
-        color, total.currency_symbol, total.decimal_places, usd, r
+        "{}{}{}",
+        color,
+        spend_format::usd_to_text(usd, total.currency_symbol, total.decimal_places),
+        r
     );
 
     let mut out = format!("{}{}{} {}{}", lbl, icon, r, limit_icon, cost_str);

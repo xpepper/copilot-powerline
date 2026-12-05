@@ -3,7 +3,7 @@ use crate::config::{FlashConfig, IconSet};
 use crate::flash::{Cause, Flash, Miss};
 use crate::icons::flash_icon;
 use crate::segments::cache_expiry::format_idle;
-use crate::segments::spend_format::{aic_to_usd, nano_to_aic};
+use crate::segments::spend_format::{aic_to_usd, nano_to_aic, usd_to_text};
 use crate::segments::tokens::format_tokens;
 use crate::theme::Palette;
 
@@ -63,7 +63,7 @@ fn miss_text(miss: &Miss) -> String {
 fn miss_details(miss: &Miss) -> String {
     let price = miss
         .nano_aiu
-        .map(|nano| format!(" · {}", price_text(aic_to_usd(nano_to_aic(nano)))));
+        .map(|nano| format!(" · {}", usd_to_text(aic_to_usd(nano_to_aic(nano)), "$", 2)));
     let cause = miss.cause.map(|cause| match cause {
         Cause::Compaction => " · compaction".to_string(),
         Cause::ModelSwitch => " · model switch".to_string(),
@@ -71,17 +71,6 @@ fn miss_details(miss: &Miss) -> String {
         Cause::ToolsChanged => " · tools changed".to_string(),
     });
     price.into_iter().chain(cause).collect()
-}
-
-/// A price in USD. One that is not free but would round to `$0.00` reads
-/// `<$0.01`, so it does not look like a mistake.
-fn price_text(usd: f64) -> String {
-    let rounded = format!("${usd:.2}");
-    if usd > 0.0 && rounded == "$0.00" {
-        "<$0.01".to_string()
-    } else {
-        rounded
-    }
 }
 
 #[cfg(test)]
