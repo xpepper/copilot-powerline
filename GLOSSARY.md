@@ -24,6 +24,10 @@ _Avoid_: Tick, update, render
 How long the Session has gone without a Step. Typing, reading and long tool runs all count as idle.
 _Avoid_: Inactivity, break time
 
+**Step Gap**:
+The time from the start of one Step to the start of the next Step of the same agent on the same model. Unlike **Idle Time**, it looks back at two past Steps rather than at the live Session.
+_Avoid_: Idle gap, gap
+
 ## Context and tokens
 
 **Context Window**:
@@ -75,6 +79,10 @@ Whether the latest Step hit the Prompt Cache clearly more or clearly less than t
 A Step that sent a large number of input tokens not read from the Prompt Cache, such as the first Step after the cache expired.
 _Avoid_: Cold start, cache flush
 
+**Prefix Loss**:
+A Step that read from the **Prompt Cache** less than half of the prompt that the same agent sent to the same model in its previous Step, so it paid again for context that should have been cached. Unlike a **Cache Miss**, it is measured against that previous prompt, not against a fixed number of tokens.
+_Avoid_: Prefix miss, cache wipe, mid-session miss
+
 **Cold Cache**:
 A Prompt Cache that has expired, so the next Step re-reads the whole Context Window at full price. Known from the expiry time that Copilot reports with the latest main-agent Step (`cacheExpiresAt`), not from Idle Time.
 _Avoid_: Expired cache, cache expiry
@@ -112,6 +120,18 @@ _Avoid_: Cycle cost, cycle usage, GitHub usage
 **Spend Alert**:
 The flag raised when Session, Month or Cycle Spend goes above a limit the user set.
 _Avoid_: Budget warning, limit alert
+
+**No-Cache Price**:
+What a set of Steps would have cost if every prompt token had been paid at its Step's input rate, as if the **Prompt Cache** did not exist.
+_Avoid_: 0%-cache counterfactual, uncached cost
+
+**Prefix Loss Cost**:
+What a **Prefix Loss** paid, above the cache-read rate, for the prefix it lost.
+_Avoid_: Extra miss cost, miss tax
+
+**Cache Cost Report**:
+A look back over past Sessions that breaks their spend down by how they used the **Prompt Cache**, with its **No-Cache Price** and **Prefix Loss Cost**.
+_Avoid_: Report (unqualified), audit, post-mortem
 
 **Spend Spike**:
 A Step that cost much more per token than the Session average, a hint of pricier model routing or a Cache Miss on a large context.
