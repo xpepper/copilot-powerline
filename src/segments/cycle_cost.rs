@@ -67,6 +67,16 @@ mod tests {
     }
 
     #[test]
+    fn test_cycle_cost_below_a_cent_reads_as_less_than_a_cent() {
+        let cfg = CycleCostConfig::default();
+        // 0.4 credits = $0.004, which shows as $0.00.
+        assert_eq!(
+            render(0.4, &cfg, IconSet::Plain).as_deref(),
+            Some("Cycle: <$0.01")
+        );
+    }
+
+    #[test]
     fn test_cycle_cost_with_aic() {
         let cfg = CycleCostConfig {
             show_aic: true,

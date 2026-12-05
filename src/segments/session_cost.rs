@@ -46,8 +46,10 @@ pub fn render_session_cost_segment(
         palette.spend
     };
     let cost_str = format!(
-        "{}{}{:.*}{}",
-        color, config.currency_symbol, config.decimal_places, usd, r
+        "{}{}{}",
+        color,
+        spend_format::usd_to_text(usd, &config.currency_symbol, config.decimal_places),
+        r
     );
 
     let icon = crate::icons::session_icon(icon_set, config.prefix.as_deref());
@@ -112,6 +114,49 @@ mod tests {
         let rendered =
             render_session_cost_segment(500_000_000_000, false, &cfg, IconSet::Plain, &p).unwrap();
         assert_eq!(rendered, "Session: $5.00");
+    }
+
+    #[test]
+    fn test_spend_below_a_cent_reads_as_less_than_a_cent() {
+        let p = Palette::for_theme("plain");
+
+        // 400 million nano AIU = 0.4 AIC = $0.004, which shows as $0.00.
+        let rendered = render_session_cost_segment(
+            400_000_000,
+            false,
+            &CostConfig::default(),
+            IconSet::Plain,
+            &p,
+        )
+        .unwrap();
+        assert_eq!(rendered, "Session: <$0.01");
+
+        let cfg = CostConfig {
+            show_aic: true,
+            ..Default::default()
+        };
+        let rendered =
+            render_session_cost_segment(400_000_000, false, &cfg, IconSet::Plain, &p).unwrap();
+        assert_eq!(rendered, "Session: <$0.01 (0.4 AIC)");
+    }
+
+    #[test]
+    fn test_spend_below_the_smallest_step_follows_the_decimals_and_the_symbol() {
+        let p = Palette::for_theme("plain");
+        let config_with = |decimal_places: usize, currency_symbol: &str| CostConfig {
+            decimal_places,
+            currency_symbol: currency_symbol.to_string(),
+            ..Default::default()
+        };
+        // 40 million nano AIU = $0.0004; 40 billion = $0.40.
+        for (nano_aiu, cfg, expected) in [
+            (40_000_000, config_with(3, "$"), "Session: <$0.001"),
+            (40_000_000_000, config_with(0, "$"), "Session: <$1"),
+            (400_000_000, config_with(2, "€"), "Session: <€0.01"),
+        ] {
+            let rendered = render_session_cost_segment(nano_aiu, false, &cfg, IconSet::Plain, &p);
+            assert_eq!(rendered.as_deref(), Some(expected), "{nano_aiu} nano AIU");
+        }
     }
 
     #[test]

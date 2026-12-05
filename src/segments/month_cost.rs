@@ -53,6 +53,16 @@ mod tests {
     }
 
     #[test]
+    fn test_month_cost_below_a_cent_reads_as_less_than_a_cent() {
+        let cfg = MonthCostConfig::default();
+        let p = Palette::for_theme("plain");
+
+        // 400 million nano AIU = $0.004, which shows as $0.00.
+        let rendered = render_month_cost_segment(400_000_000, &cfg, IconSet::Plain, &p).unwrap();
+        assert_eq!(rendered, "Month: <$0.01");
+    }
+
+    #[test]
     fn test_month_cost_emoji() {
         let cfg = MonthCostConfig::default();
         let p = Palette::for_theme("plain");
