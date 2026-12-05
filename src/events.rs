@@ -1168,6 +1168,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_an_older_summary_saving_over_a_newer_one_loses_nothing() {
+        // Two Refreshes of one Session can overlap. The slower one loaded its
+        // summary before the other saved, and can save after it.
+        let first = step_line("10:09:00", 9_000);
+        let dir = session_dir(std::slice::from_ref(&first));
+        let state = saved_at(dir.path());
+        refresh(dir.path());
+        let older = dir.path().join("older.json");
+        fs::copy(&state, &older).unwrap();
+
+        let second = step_line("10:09:10", 2_000);
+        append(dir.path(), &second);
+        refresh(dir.path());
+        fs::copy(&older, &state).unwrap();
+
+        let third = step_line("10:09:20", 3_000);
+        append(dir.path(), &third);
+        let summary = refresh(dir.path());
+
+        assert_eq!(summary, summary_of(&[first, second, third]));
+    }
+
     // Fusion Routing.
 
     #[test]
