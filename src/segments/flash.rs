@@ -63,7 +63,7 @@ fn miss_text(miss: &Miss) -> String {
 fn miss_details(miss: &Miss) -> String {
     let price = miss
         .nano_aiu
-        .map(|nano| format!(" · ${:.2}", aic_to_usd(nano_to_aic(nano))));
+        .map(|nano| format!(" · {}", price_text(aic_to_usd(nano_to_aic(nano)))));
     let cause = miss.cause.map(|cause| match cause {
         Cause::Compaction => " · compaction".to_string(),
         Cause::ModelSwitch => " · model switch".to_string(),
@@ -71,6 +71,17 @@ fn miss_details(miss: &Miss) -> String {
         Cause::ToolsChanged => " · tools changed".to_string(),
     });
     price.into_iter().chain(cause).collect()
+}
+
+/// A price in USD. One that is not free but would round to `$0.00` reads
+/// `<$0.01`, so it does not look like a mistake.
+fn price_text(usd: f64) -> String {
+    let rounded = format!("${usd:.2}");
+    if usd > 0.0 && rounded == "$0.00" {
+        "<$0.01".to_string()
+    } else {
+        rounded
+    }
 }
 
 #[cfg(test)]
@@ -105,6 +116,36 @@ mod tests {
             render(&miss, &FlashConfig::default()).as_deref(),
             Some("Flash: wrote 32k · model switch")
         );
+    }
+
+    /// The text for a miss priced at `nano_aiu`.
+    fn priced(nano_aiu: u64) -> Option<String> {
+        let miss = Flash::Miss(Miss {
+            nano_aiu: Some(nano_aiu),
+            ..MISS
+        });
+        render(&miss, &FlashConfig::default())
+    }
+
+    #[test]
+    fn test_a_price_that_would_round_to_zero_shows_as_below_a_cent() {
+        // $0.0041, then just under and just over half a cent.
+        for (nano_aiu, price) in [
+            (408_240_000, "<$0.01"),
+            (499_000_000, "<$0.01"),
+            (501_000_000, "$0.01"),
+        ] {
+            assert_eq!(
+                priced(nano_aiu),
+                Some(format!("Flash: wrote 32k · {price}")),
+                "{nano_aiu}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_a_free_step_costs_zero_not_below_a_cent() {
+        assert_eq!(priced(0).as_deref(), Some("Flash: wrote 32k · $0.00"));
     }
 
     #[test]
