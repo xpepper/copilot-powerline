@@ -8,8 +8,8 @@ use std::fmt::Write;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Figures {
     pub calls: u64,
-    pub prompt_tokens: u64,
-    pub cache_read_tokens: u64,
+    pub prompt_tokens: i64,
+    pub cache_read_tokens: i64,
     pub input_usd: f64,
     pub cache_read_usd: f64,
     pub cache_write_usd: f64,
@@ -265,8 +265,8 @@ TOTAL                |     2 | 25.0% |    0.02 |    0.14 |    0.04 |    0.10 |  
 
     // Helpers.
 
-    const PROMPT: u64 = 400;
-    const CACHE_READ: u64 = 100;
+    const PROMPT: i64 = 400;
+    const CACHE_READ: i64 = 100;
 
     /// A Step of `model` with fixed token prices, the given actual price and
     /// Prefix Loss Cost, and a No-Cache Price of $10.

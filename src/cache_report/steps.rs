@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 /// Both the previous prompt and the Step's own prompt must hold at least this
 /// many tokens for the Step to count as a Prefix Loss.
-pub const PREFIX_LOSS_MIN_TOKENS: u64 = 10_000;
+pub const PREFIX_LOSS_MIN_TOKENS: i64 = 10_000;
 
 /// A Step that reads less than this share of the previous prompt from the
 /// Prompt Cache lost its prefix.
@@ -23,8 +23,8 @@ const COMPACTION: &str = "compaction";
 pub struct PricedStep {
     pub model: String,
     /// `input`, `cache_read`, `cache_write` and `cache_write_1h` tokens.
-    pub prompt_tokens: u64,
-    pub cache_read_tokens: u64,
+    pub prompt_tokens: i64,
+    pub cache_read_tokens: i64,
     pub input_usd: f64,
     pub cache_read_usd: f64,
     pub cache_write_usd: f64,
@@ -41,7 +41,7 @@ pub struct PricedStep {
 /// Prices `rows`, given in the order they were recorded. A Step is compared
 /// with the previous Step of the same Session, agent and model.
 pub fn price_steps(rows: &[UsageRow]) -> Result<Vec<PricedStep>, String> {
-    let mut previous_prompts: HashMap<(&str, &str, &str), u64> = HashMap::new();
+    let mut previous_prompts: HashMap<(&str, &str, &str), i64> = HashMap::new();
     let mut steps = Vec::with_capacity(rows.len());
     for row in rows {
         let details = TokenDetails::parse(row)?;
@@ -66,7 +66,7 @@ pub fn price_steps(rows: &[UsageRow]) -> Result<Vec<PricedStep>, String> {
 #[serde(rename_all = "camelCase")]
 struct TokenDetail {
     token_type: String,
-    token_count: u64,
+    token_count: i64,
     cost_per_batch: f64,
     batch_size: f64,
 }
@@ -75,11 +75,11 @@ struct TokenDetail {
 /// type it lists.
 #[derive(Debug, Default)]
 struct TokenDetails {
-    input: u64,
-    cache_read: u64,
-    cache_write: u64,
-    cache_write_1h: u64,
-    output: u64,
+    input: i64,
+    cache_read: i64,
+    cache_write: i64,
+    cache_write_1h: i64,
+    output: i64,
     rates: HashMap<String, f64>,
 }
 
@@ -117,7 +117,7 @@ impl TokenDetails {
         Ok(details)
     }
 
-    fn prompt_tokens(&self) -> u64 {
+    fn prompt_tokens(&self) -> i64 {
         self.input + self.cache_read + self.cache_write + self.cache_write_1h
     }
 
@@ -129,13 +129,13 @@ impl TokenDetails {
         self.rate("input").unwrap_or(0.0)
     }
 
-    fn usd(&self, tokens: u64, token_type: &str) -> f64 {
+    fn usd(&self, tokens: i64, token_type: &str) -> f64 {
         (tokens as f64 * self.rate(token_type).unwrap_or(0.0)) / NANO_AIU_PER_USD
     }
 
     /// The Prefix Loss Cost of this Step after a Step that sent
     /// `previous_prompt` tokens, or `None` when it kept its prefix.
-    fn prefix_loss_cost_usd(&self, previous_prompt: u64) -> Option<f64> {
+    fn prefix_loss_cost_usd(&self, previous_prompt: i64) -> Option<f64> {
         let prompt = self.prompt_tokens();
         if previous_prompt < PREFIX_LOSS_MIN_TOKENS
             || prompt < PREFIX_LOSS_MIN_TOKENS
@@ -143,7 +143,7 @@ impl TokenDetails {
         {
             return None;
         }
-        let missed_prefix = previous_prompt.min(prompt).saturating_sub(self.cache_read);
+        let missed_prefix = (previous_prompt.min(prompt) - self.cache_read).max(0);
         // The lost prefix was paid at the rate of the tokens that can hold it
         // all, the 1-hour cache write first.
         let paid_rate = if self.cache_write_1h >= missed_prefix {
@@ -244,6 +244,14 @@ mod tests {
 
         assert_eq!(step.prompt_tokens, 1_500);
         assert_eq!(step.input_usd, usd(1_500 * INPUT_RATE));
+    }
+
+    #[test]
+    fn test_a_negative_token_count_is_summed_like_any_other() {
+        let step = only_step(step().tokens(&[("input", 1_000), ("input", -200)]));
+
+        assert_eq!(step.prompt_tokens, 800);
+        assert_eq!(step.input_usd, usd(800 * INPUT_RATE));
     }
 
     #[test]
@@ -434,11 +442,11 @@ mod tests {
 
     /// Rates in nano AIU per token. Each is a whole number, so prices in the
     /// tests compute exactly as in the code.
-    const INPUT_RATE: u64 = 100;
-    const CACHE_READ_RATE: u64 = 10;
-    const CACHE_WRITE_RATE: u64 = 125;
-    const CACHE_WRITE_1H_RATE: u64 = 200;
-    const OUTPUT_RATE: u64 = 500;
+    const INPUT_RATE: i64 = 100;
+    const CACHE_READ_RATE: i64 = 10;
+    const CACHE_WRITE_RATE: i64 = 125;
+    const CACHE_WRITE_1H_RATE: i64 = 200;
+    const OUTPUT_RATE: i64 = 500;
 
     struct StepBuilder {
         row: UsageRow,
@@ -458,7 +466,7 @@ mod tests {
     }
 
     impl StepBuilder {
-        fn tokens(mut self, counts: &[(&str, u64)]) -> Self {
+        fn tokens(mut self, counts: &[(&str, i64)]) -> Self {
             let entries: Vec<String> = counts
                 .iter()
                 .map(|&(token_type, count)| detail(token_type, count, rate_of(token_type)))
@@ -493,7 +501,7 @@ mod tests {
         }
     }
 
-    fn rate_of(token_type: &str) -> u64 {
+    fn rate_of(token_type: &str) -> i64 {
         match token_type {
             "input" => INPUT_RATE,
             "cache_read" => CACHE_READ_RATE,
@@ -506,7 +514,7 @@ mod tests {
 
     /// A token details entry priced per batch of 1,000 tokens, as Copilot
     /// records them.
-    fn detail(token_type: &str, count: u64, rate: u64) -> String {
+    fn detail(token_type: &str, count: i64, rate: i64) -> String {
         format!(
             r#"{{"tokenType":"{token_type}","tokenCount":{count},"costPerBatch":{},"batchSize":1000}}"#,
             rate * 1_000
@@ -523,19 +531,19 @@ mod tests {
 
     /// Prices `builder`'s Step after a Step of the same group whose prompt
     /// was `previous_prompt` uncached input tokens.
-    fn after_prompt(previous_prompt: u64, builder: StepBuilder) -> Vec<PricedStep> {
+    fn after_prompt(previous_prompt: i64, builder: StepBuilder) -> Vec<PricedStep> {
         price(&[
             step().tokens(&[("input", previous_prompt)]).row,
             builder.row,
         ])
     }
 
-    fn usd(nano_aiu: u64) -> f64 {
+    fn usd(nano_aiu: i64) -> f64 {
         nano_aiu as f64 / NANO_AIU_PER_USD
     }
 
     /// The Prefix Loss Cost of `missed_prefix` tokens paid at `paid_rate`.
-    fn lost(missed_prefix: u64, paid_rate: u64) -> f64 {
+    fn lost(missed_prefix: i64, paid_rate: i64) -> f64 {
         missed_prefix as f64 * (paid_rate - CACHE_READ_RATE) as f64 / NANO_AIU_PER_USD
     }
 }
