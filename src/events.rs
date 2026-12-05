@@ -15,6 +15,7 @@ use crate::state;
 use crate::utc;
 use crate::worker;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::fs::File;
 use std::hash::{Hash, Hasher};
@@ -382,7 +383,7 @@ pub struct Summary {
 impl Summary {
     /// Folds one whole line of the Event Log into the summary.
     fn fold(&mut self, line: &[u8], now: u64, keep_seconds: u64) {
-        match kind(line) {
+        match kind(line).as_deref() {
             Some("session.usage_record") => {
                 if let Some(usage) = main_agent_usage(line) {
                     self.usage = Some(usage);
@@ -525,22 +526,24 @@ fn fingerprint(file: &mut File, offset: u64) -> u64 {
 /// every one.
 const TYPE_FIRST: &[u8] = br#"{"type":""#;
 
-/// A type field, wherever a line keeps it.
-const QUOTED_TYPE: &[u8] = br#""type":""#;
-
 /// The type of the event on `line`. Copilot CLI writes it as the first field,
-/// which is matched without a search; a line that starts with another field
-/// is read by its first `"type":"` field, wherever that is.
-fn kind(line: &[u8]) -> Option<&str> {
-    let after_type = if let Some(after) = line.strip_prefix(TYPE_FIRST) {
-        after
-    } else {
-        let at = line
-            .windows(QUOTED_TYPE.len())
-            .position(|window| window == QUOTED_TYPE)?;
-        &line[at + QUOTED_TYPE.len()..]
-    };
-    std::str::from_utf8(after_type).ok()?.split('"').next()
+/// which is matched without parsing; any other line is parsed for its
+/// top-level `type` field.
+fn kind(line: &[u8]) -> Option<Cow<'_, str>> {
+    if let Some(after) = line.strip_prefix(TYPE_FIRST) {
+        let kind = std::str::from_utf8(after).ok()?.split('"').next()?;
+        return Some(Cow::Borrowed(kind));
+    }
+    serde_json::from_slice::<Typed>(line)
+        .ok()
+        .map(|typed| typed.kind)
+}
+
+/// The top-level type field of an event line.
+#[derive(Deserialize)]
+struct Typed<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
 }
 
 /// Whether an event of this type can change the Fusion Routing.
@@ -1091,6 +1094,20 @@ mod tests {
 
         assert_eq!(summary.usage, usage(68_000));
         assert_eq!(summary.recent.events, [compaction("10:09:10")]);
+        assert_eq!(
+            summary.fusion.routing().map(|route| route.pattern.as_str()),
+            Some("single")
+        );
+    }
+
+    #[test]
+    fn test_an_event_type_is_read_from_its_top_level_field() {
+        // A nested `type` that comes first, and spaces a JSON writer may add.
+        let record = r#"{"data":{"type":"hook.start","usage":{"toolTokenCount":68000}},"type":"session.usage_record"}"#;
+        let decision = r#"{"type": "session.fusion_resolved", "data": {"fusionId": "f", "pattern": "single"}}"#;
+        let summary = summary_of(&[record, decision].map(str::to_string));
+
+        assert_eq!(summary.usage, usage(68_000));
         assert_eq!(
             summary.fusion.routing().map(|route| route.pattern.as_str()),
             Some("single")
