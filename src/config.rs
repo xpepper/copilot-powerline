@@ -432,10 +432,10 @@ impl Default for TotalTokensConfig {
     }
 }
 
-/// Reminder shown once the session has been idle past `idle_seconds`: the
-/// idle time and that the prompt cache is likely cold (e.g.
-/// `54m · cache likely cold`), so the next step most likely re-reads the
-/// whole context at full price. Renders nothing otherwise.
+/// Reminder shown once the prompt cache Copilot reported for the latest
+/// main-agent Step has expired: the idle time and that the cache is cold
+/// (e.g. `6m · cache cold`), so the next step re-reads the whole context at
+/// full price. Renders nothing otherwise.
 ///
 /// Needs `statusLine.refreshInterval` in Copilot CLI's settings: without it
 /// the status line is not refreshed while idle.
@@ -444,7 +444,9 @@ pub struct CacheExpiryConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
     pub prefix: Option<String>,
-    /// Idle time before the reminder shows.
+    /// Deprecated and no longer read: the reminder follows the expiry time
+    /// that Copilot reports. Kept as a known key until it is removed, so the
+    /// example config may still list it.
     #[serde(default = "default_cache_expiry_idle_seconds")]
     pub idle_seconds: u64,
     /// Stay quiet below this context size, where re-reading it costs little.
@@ -456,9 +458,8 @@ pub struct CacheExpiryConfig {
     pub show_tokens: bool,
 }
 
-/// Thirty minutes: past the lifetimes Copilot CLI assumes for Claude (300 s)
-/// and GPT-5.6 and later (1,800 s), so ordinary pauses stay quiet and the
-/// cache is very likely cold when the reminder shows (see #67).
+/// The default of the deprecated `idle_seconds`, which is still parsed
+/// until it is removed but no longer read.
 fn default_cache_expiry_idle_seconds() -> u64 {
     1_800
 }

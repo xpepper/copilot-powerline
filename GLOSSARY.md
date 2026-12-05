@@ -76,11 +76,11 @@ A Step that sent a large number of input tokens not read from the Prompt Cache, 
 _Avoid_: Cold start, cache flush
 
 **Cold Cache**:
-A Prompt Cache that has most likely expired, so the next Step re-reads the whole Context Window at full price. Inferred from Idle Time, never observed directly.
+A Prompt Cache that has expired, so the next Step re-reads the whole Context Window at full price. Known from the expiry time that Copilot reports with the latest main-agent Step (`cacheExpiresAt`), not from Idle Time.
 _Avoid_: Expired cache, cache expiry
 
 **Long-Break Reminder**:
-The warning shown once Idle Time passes the Prompt Cache lifetimes, saying the cache is likely cold.
+The warning shown once the Prompt Cache of the latest main-agent Step has expired, saying how long the session has been idle and that the cache is cold.
 _Avoid_: Cache expiry, TTL warning
 
 **Flash**:

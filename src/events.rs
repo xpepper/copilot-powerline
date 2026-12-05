@@ -89,6 +89,19 @@ pub struct RecentEvents {
 }
 
 impl RecentEvents {
+    /// The newest Step: the last one among `events`, or `previous` when they
+    /// hold none.
+    pub fn latest_step(&self) -> Option<&Step> {
+        self.events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                MainEvent::Step(step) => Some(step),
+                MainEvent::Compaction(_) => None,
+            })
+            .or(self.previous.as_ref())
+    }
+
     /// Adds `event`, the newest last, then drops the events that ended more
     /// than `seconds` before `now` (Unix seconds).
     pub fn push(&mut self, event: MainEvent, now: u64, seconds: u64) {
@@ -1305,6 +1318,38 @@ mod tests {
         // is still among the kept events.
         assert!(!recent.compacted_since_previous);
         assert_eq!(recent.events, [compaction("10:09:30"), step("10:09:50")]);
+    }
+
+    #[test]
+    fn test_the_latest_step_is_the_newest_kept_one_past_any_later_compaction() {
+        let mut recent = RecentEvents::default();
+        for event in [
+            step("10:00:00"),
+            step("10:09:00"),
+            step("10:09:30"),
+            compaction("10:09:50"),
+        ] {
+            recent.push(event, now(), 90);
+        }
+
+        assert_eq!(
+            recent.latest_step().map(|step| step.ended_ms),
+            Some(at("10:09:30"))
+        );
+    }
+
+    #[test]
+    fn test_the_latest_step_is_the_aged_out_one_when_no_step_is_kept() {
+        let mut recent = RecentEvents::default();
+        assert_eq!(recent.latest_step(), None);
+
+        recent.push(step("10:00:00"), now(), 90);
+        recent.push(compaction("10:09:50"), now(), 90);
+
+        assert_eq!(
+            recent.latest_step().map(|step| step.ended_ms),
+            Some(at("10:00:00"))
+        );
     }
 
     #[test]

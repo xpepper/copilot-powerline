@@ -16,7 +16,7 @@ segments = [             # Full mode segments in display order (default list exc
     "pr",                # Current branch's GitHub PR reference (requires `gh`)
     "reasoning",         # Thinking tokens used by reasoning models
     "total_tokens",      # Cumulative token volume across turns and compactions
-    "cache_expiry",      # Reminder after a long break: idle time, prompt cache likely cold
+    "cache_expiry",      # Reminder once the reported prompt cache expired: idle time, cache cold
     # "model",           # Active model, and where `auto` routing sent the request
     # "fusion",          # Fusion pattern, observed models/roles, handoffs and outcome
     # "tool_overhead",   # Size of the tool definitions sent with every request, and their share of the window
@@ -88,7 +88,7 @@ enabled = true           # Enable cumulative session tokens segment (default: tr
 
 [cache_expiry]
 enabled = true           # Enable the long-break reminder (default: true); needs `refreshInterval` in Copilot's statusLine settings
-idle_seconds = 1800      # Remind after this many idle seconds (default: 1800)
+idle_seconds = 1800      # Deprecated and ignored: the reminder follows the expiry time Copilot reports
 min_tokens = 50000       # Stay quiet for contexts smaller than this (default: 50000)
 show_tokens = false      # Also show the context size, e.g. "· 92k context" (default: false)
 

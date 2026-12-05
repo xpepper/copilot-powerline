@@ -17,3 +17,7 @@ A comment states what the code does or why, in terms that stay true wherever the
 ## Repeated setup
 
 A setup sequence that two or more tests repeat (write config, commit, refresh, assert) moves into a named helper on the fixture (e.g. `Repo::shown_with_config_after_commit` in `tests/branch_size_wiring.rs`). A test keeps inline only the steps that make it differ.
+
+## Tests before helpers
+
+A test file or `mod tests` lists its tests first, so a reader going top-down sees what is tested before how. Helpers (fixtures, consts, builders, custom asserts) go below the last test, after a `// Helpers.` comment; only `mod` and `use` lines stay above the tests (e.g. `tests/cache_expiry_wiring.rs`). Shared fixtures stay in `tests/common/mod.rs`.
