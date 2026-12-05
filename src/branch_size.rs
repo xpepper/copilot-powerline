@@ -180,25 +180,6 @@ fn parse_numstat(stdout: &str) -> Option<DiffStat> {
 mod tests {
     use super::*;
 
-    const NOW: u64 = 1_790_000_000;
-    const TTL: u64 = 60;
-
-    fn cache_with(entry: Option<CacheEntry>) -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("branch_size.json");
-        if let Some(entry) = entry {
-            std::fs::write(&path, serde_json::to_string(&entry).unwrap()).unwrap();
-        }
-        (dir, path)
-    }
-
-    /// Calls `get_branch_size` and reports whether it asked for a refresh.
-    fn get(path: &Path, now: u64) -> (Option<BranchSize>, bool) {
-        let mut spawned = false;
-        let size = get_branch_size(path, TTL, now, |_| spawned = true);
-        (size, spawned)
-    }
-
     #[test]
     fn test_missing_cache_starts_a_refresh_and_shows_nothing() {
         let (_dir, path) = cache_with(None);
@@ -206,18 +187,6 @@ mod tests {
         let result = get(&path, NOW);
 
         assert_eq!(result, (None, true));
-    }
-
-    fn size() -> BranchSize {
-        BranchSize {
-            default_branch: "main".to_string(),
-            committed: DiffStat {
-                added: 5,
-                removed: 1,
-                files: 2,
-            },
-            uncommitted: DiffStat::default(),
-        }
     }
 
     #[test]
@@ -319,5 +288,38 @@ mod tests {
         let branch = default_branch_from("");
 
         assert_eq!(branch, None);
+    }
+
+    // Helpers.
+
+    const NOW: u64 = 1_790_000_000;
+    const TTL: u64 = 60;
+
+    fn cache_with(entry: Option<CacheEntry>) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("branch_size.json");
+        if let Some(entry) = entry {
+            std::fs::write(&path, serde_json::to_string(&entry).unwrap()).unwrap();
+        }
+        (dir, path)
+    }
+
+    /// Calls `get_branch_size` and reports whether it asked for a refresh.
+    fn get(path: &Path, now: u64) -> (Option<BranchSize>, bool) {
+        let mut spawned = false;
+        let size = get_branch_size(path, TTL, now, |_| spawned = true);
+        (size, spawned)
+    }
+
+    fn size() -> BranchSize {
+        BranchSize {
+            default_branch: "main".to_string(),
+            committed: DiffStat {
+                added: 5,
+                removed: 1,
+                files: 2,
+            },
+            uncommitted: DiffStat::default(),
+        }
     }
 }

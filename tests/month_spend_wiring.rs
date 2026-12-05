@@ -15,40 +15,6 @@ mod common;
 
 use common::{NOW, Sandbox, assert_shows, insert_usage};
 
-/// $250.00 and $100.00 in nano AIU.
-const FIRST_OTHER_SPEND: i64 = 25_000_000_000_000;
-const SECOND_OTHER_SPEND: i64 = 10_000_000_000_000;
-const SNAPSHOT_PREFIX: &str = "month_";
-
-fn config(segments: &str, month_cost: &str) -> String {
-    format!("theme = \"plain\"\nsegments = [{segments}]\n\n[month_cost]\n{month_cost}\n")
-}
-
-/// Refreshes with data in the database and checks the query was never reached.
-fn assert_query_skipped(config: &str) {
-    let sandbox = Sandbox::new();
-    sandbox.write_config(config);
-    insert_usage(
-        &sandbox.create_default_db(),
-        "other",
-        FIRST_OTHER_SPEND,
-        NOW,
-    );
-
-    let line = sandbox.refresh_plain();
-
-    assert!(!line.contains("Month"), "unexpected month segment: {line}");
-    // `cache_expiry` is another gated lookup that writes its own snapshot
-    // when shown. Seeing it proves the refresh got as far as the lookups and
-    // that this is the state dir the binary uses, so the missing month
-    // snapshot means the query was skipped.
-    assert_eq!(sandbox.state_files("idle_").len(), 1);
-    assert_eq!(
-        sandbox.state_files(SNAPSHOT_PREFIX),
-        Vec::<std::path::PathBuf>::new()
-    );
-}
-
 #[test]
 fn test_query_is_skipped_when_month_cost_is_not_in_segments() {
     assert_query_skipped(&config(r#""session_cost", "cache_expiry""#, ""));
@@ -81,4 +47,40 @@ fn test_cached_total_is_reused_until_the_snapshot_goes() {
     // line above is the cache at work and not a row the query cannot see.
     std::fs::remove_file(&snapshots[0]).unwrap();
     assert_shows(&sandbox.refresh_plain(), "Month: $400.00");
+}
+
+// Helpers.
+
+/// $250.00 and $100.00 in nano AIU.
+const FIRST_OTHER_SPEND: i64 = 25_000_000_000_000;
+const SECOND_OTHER_SPEND: i64 = 10_000_000_000_000;
+const SNAPSHOT_PREFIX: &str = "month_";
+
+fn config(segments: &str, month_cost: &str) -> String {
+    format!("theme = \"plain\"\nsegments = [{segments}]\n\n[month_cost]\n{month_cost}\n")
+}
+
+/// Refreshes with data in the database and checks the query was never reached.
+fn assert_query_skipped(config: &str) {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(config);
+    insert_usage(
+        &sandbox.create_default_db(),
+        "other",
+        FIRST_OTHER_SPEND,
+        NOW,
+    );
+
+    let line = sandbox.refresh_plain();
+
+    assert!(!line.contains("Month"), "unexpected month segment: {line}");
+    // `cache_expiry` is another gated lookup that writes its own snapshot
+    // when shown. Seeing it proves the refresh got as far as the lookups and
+    // that this is the state dir the binary uses, so the missing month
+    // snapshot means the query was skipped.
+    assert_eq!(sandbox.state_files("idle_").len(), 1);
+    assert_eq!(
+        sandbox.state_files(SNAPSHOT_PREFIX),
+        Vec::<std::path::PathBuf>::new()
+    );
 }

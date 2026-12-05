@@ -40,15 +40,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn unique_path(label: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "copilot-powerline-mode-{}-{}-{}",
-            label,
-            std::process::id(),
-            crate::github::current_timestamp()
-        ))
-    }
-
     #[test]
     fn test_no_override_uses_configured_mode() {
         let path = unique_path("missing");
@@ -93,5 +84,16 @@ mod tests {
         assert_eq!(effective(&path, DisplayMode::Full), DisplayMode::Full);
 
         let _ = fs::remove_file(&path);
+    }
+
+    // Helpers.
+
+    fn unique_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "copilot-powerline-mode-{}-{}-{}",
+            label,
+            std::process::id(),
+            crate::github::current_timestamp()
+        ))
     }
 }

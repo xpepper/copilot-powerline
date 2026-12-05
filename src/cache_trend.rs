@@ -150,34 +150,6 @@ pub fn check(
 mod tests {
     use super::*;
 
-    const NOW: u64 = 1_000_000;
-    const MISS_MIN: u64 = 50_000;
-    const RULE: MissRule = MissRule {
-        min_tokens: MISS_MIN,
-        visible_seconds: 300,
-    };
-
-    fn snap(input_tokens: u64, cache_read_tokens: u64, trend: Option<Trend>) -> Snapshot {
-        Snapshot {
-            input_tokens,
-            cache_read_tokens,
-            trend,
-            last_miss: None,
-        }
-    }
-
-    fn assess_at_now(
-        prev: Option<Snapshot>,
-        input_tokens: u64,
-        cache_read_tokens: u64,
-    ) -> Snapshot {
-        super::assess(prev, input_tokens, cache_read_tokens, NOW, MISS_MIN)
-    }
-
-    fn miss(tokens: u64, at: u64) -> Option<Miss> {
-        Some(Miss { tokens, at })
-    }
-
     #[test]
     fn test_large_uncached_step_is_recorded_as_miss() {
         // The #83 cold restart: a 2.0M-token session at 94%, then a step of
@@ -392,5 +364,35 @@ mod tests {
         assert_eq!(trend(146_242, 96_192), Some(Trend::Down));
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    // Helpers.
+
+    const NOW: u64 = 1_000_000;
+    const MISS_MIN: u64 = 50_000;
+    const RULE: MissRule = MissRule {
+        min_tokens: MISS_MIN,
+        visible_seconds: 300,
+    };
+
+    fn snap(input_tokens: u64, cache_read_tokens: u64, trend: Option<Trend>) -> Snapshot {
+        Snapshot {
+            input_tokens,
+            cache_read_tokens,
+            trend,
+            last_miss: None,
+        }
+    }
+
+    fn assess_at_now(
+        prev: Option<Snapshot>,
+        input_tokens: u64,
+        cache_read_tokens: u64,
+    ) -> Snapshot {
+        super::assess(prev, input_tokens, cache_read_tokens, NOW, MISS_MIN)
+    }
+
+    fn miss(tokens: u64, at: u64) -> Option<Miss> {
+        Some(Miss { tokens, at })
     }
 }

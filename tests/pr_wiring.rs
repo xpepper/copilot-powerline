@@ -15,165 +15,6 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 
-const URL: &str = "https://github.com/org/repo/pull/50";
-
-/// A config showing the pr segment with both review switches on, as they
-/// are off by default.
-const REVIEWS_ON: &str = "theme = \"plain\"\nsegments = [\"pr\"]\n\n[pr]\nshow_review_state = true\nshow_unresolved = true\n";
-
-fn pr_view(state: &str, latest_review: &str) -> String {
-    format!(
-        r#"{{"number":50,"url":"{URL}","state":"{state}","isDraft":false,"reviewDecision":"","latestReviews":[{{"author":{{"login":"someone"}},"state":"{latest_review}"}}]}}"#
-    )
-}
-
-/// Three unresolved threads, one of them outdated, and one resolved.
-const THREADS: &str = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[{"isResolved":false,"isOutdated":false},{"isResolved":true,"isOutdated":false},{"isResolved":false,"isOutdated":true},{"isResolved":false,"isOutdated":false}]}}}}}"#;
-
-struct FakeGh {
-    bin: PathBuf,
-    log: PathBuf,
-    pr_view: PathBuf,
-    threads: PathBuf,
-}
-
-impl FakeGh {
-    /// The `gh` calls made so far, one line of arguments each.
-    fn calls(&self) -> Vec<String> {
-        fs::read_to_string(&self.log)
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
-    }
-
-    fn set_pr_view(&self, json: &str) {
-        fs::write(&self.pr_view, json).unwrap();
-    }
-
-    fn fail_pr_view(&self) {
-        let _ = fs::remove_file(&self.pr_view);
-    }
-
-    fn fail_threads(&self) {
-        let _ = fs::remove_file(&self.threads);
-    }
-
-    fn make_unexecutable(&self) {
-        fs::set_permissions(self.bin.join("gh"), fs::Permissions::from_mode(0o644)).unwrap();
-    }
-}
-
-/// Makes `HOME` a repo on branch `feature` and puts a `gh` in a bin dir
-/// under it that answers `gh pr view` with `pr_view` and `gh api graphql`
-/// with `threads`, or fails that call when `threads` is `None`.
-fn fake_gh(sandbox: &Sandbox, pr_view: &str, threads: Option<&str>) -> FakeGh {
-    let home = sandbox.home();
-    fs::create_dir_all(home.join(".git")).unwrap();
-    fs::write(home.join(".git/HEAD"), "ref: refs/heads/feature\n").unwrap();
-
-    let bin = home.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let pr_view_path = home.join("gh-pr-view.json");
-    fs::write(&pr_view_path, pr_view).unwrap();
-    let threads_path = home.join("gh-threads.json");
-    if let Some(threads) = threads {
-        fs::write(&threads_path, threads).unwrap();
-    }
-    let log = home.join("gh-calls.log");
-    let gh = bin.join("gh");
-    fs::write(
-        &gh,
-        format!(
-            "#!/bin/sh\n\
-             echo \"$*\" | /usr/bin/tr '\\n' ' ' >> '{log}'\n\
-             echo >> '{log}'\n\
-             case \"$1\" in\n\
-             pr) [ -f '{pr_view}' ] && exec /bin/cat '{pr_view}' ;;\n\
-             api) [ -f '{threads}' ] && exec /bin/cat '{threads}' ;;\n\
-             esac\n\
-             exit 1\n",
-            log = log.display(),
-            pr_view = pr_view_path.display(),
-            threads = threads_path.display(),
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
-    FakeGh {
-        bin,
-        log,
-        pr_view: pr_view_path,
-        threads: threads_path,
-    }
-}
-
-fn refresh(sandbox: &Sandbox, gh: &FakeGh) -> String {
-    sandbox.refresh_with_env(
-        &payload(SESSION, SESSION_SPEND),
-        &["--style", "plain", "--icon-set", "plain"],
-        &[("PATH", &gh.bin)],
-    )
-}
-
-fn shown_after_fetch(sandbox: &Sandbox, gh: &FakeGh) -> String {
-    refresh(sandbox, gh);
-    sandbox.wait_for_worker("pr_", 1);
-    refresh(sandbox, gh)
-}
-
-fn cache_json_path(sandbox: &Sandbox) -> PathBuf {
-    sandbox
-        .state_files("pr_")
-        .into_iter()
-        .find(|p| p.extension().is_some_and(|e| e == "json"))
-        .expect("PR cache JSON should exist")
-}
-
-fn cached_timestamp(sandbox: &Sandbox) -> u64 {
-    let raw = fs::read_to_string(cache_json_path(sandbox)).unwrap();
-    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    value["timestamp"].as_u64().unwrap()
-}
-
-/// Caches an open PR with review state and Unresolved Threads under a 0 s TTL
-/// and waits for the first background fetch to finish.
-fn cached_open_pr_with_zero_ttl() -> (Sandbox, FakeGh) {
-    let sandbox = Sandbox::new();
-    sandbox.write_config(&format!("{REVIEWS_ON}cache_ttl_seconds = 0\n"));
-    let gh = fake_gh(
-        &sandbox,
-        &pr_view("OPEN", "CHANGES_REQUESTED"),
-        Some(THREADS),
-    );
-    refresh(&sandbox, &gh);
-    sandbox.wait_for_worker("pr_", 1);
-    (sandbox, gh)
-}
-
-/// Caches an open PR with review state and Unresolved Threads under a 0 s TTL,
-/// then prepares the cache for an immediate re-fetch by lowering its stored
-/// `timestamp` (so an update is observable without sleeping) and expiring the
-/// worker lock. Returns the sandbox, fake `gh`, and original cached timestamp.
-fn cached_open_pr_ready_to_refetch() -> (Sandbox, FakeGh, u64) {
-    let (sandbox, gh) = cached_open_pr_with_zero_ttl();
-    assert_eq!(
-        refresh(&sandbox, &gh),
-        "PR #50 · changes requested · 3 unresolved"
-    );
-
-    let path = cache_json_path(&sandbox);
-    let mut value: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    let original_ts = value["timestamp"].as_u64().unwrap();
-    assert!(original_ts > 1);
-    value["timestamp"] = serde_json::json!(1);
-    fs::write(&path, value.to_string()).unwrap();
-    sandbox.expire_worker_locks("pr_");
-
-    (sandbox, gh, original_ts)
-}
-
 #[test]
 fn test_shows_review_state_and_unresolved_threads_after_the_fetch() {
     let sandbox = Sandbox::new();
@@ -334,4 +175,165 @@ fn test_a_graphql_failure_keeps_the_previous_unresolved_thread_count() {
 
     assert_eq!(line, "PR #50 · approved · 3 unresolved");
     assert!(cached_timestamp(&sandbox) >= original_ts);
+}
+
+// Helpers.
+
+const URL: &str = "https://github.com/org/repo/pull/50";
+
+/// A config showing the pr segment with both review switches on, as they
+/// are off by default.
+const REVIEWS_ON: &str = "theme = \"plain\"\nsegments = [\"pr\"]\n\n[pr]\nshow_review_state = true\nshow_unresolved = true\n";
+
+fn pr_view(state: &str, latest_review: &str) -> String {
+    format!(
+        r#"{{"number":50,"url":"{URL}","state":"{state}","isDraft":false,"reviewDecision":"","latestReviews":[{{"author":{{"login":"someone"}},"state":"{latest_review}"}}]}}"#
+    )
+}
+
+/// Three unresolved threads, one of them outdated, and one resolved.
+const THREADS: &str = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[{"isResolved":false,"isOutdated":false},{"isResolved":true,"isOutdated":false},{"isResolved":false,"isOutdated":true},{"isResolved":false,"isOutdated":false}]}}}}}"#;
+
+struct FakeGh {
+    bin: PathBuf,
+    log: PathBuf,
+    pr_view: PathBuf,
+    threads: PathBuf,
+}
+
+impl FakeGh {
+    /// The `gh` calls made so far, one line of arguments each.
+    fn calls(&self) -> Vec<String> {
+        fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn set_pr_view(&self, json: &str) {
+        fs::write(&self.pr_view, json).unwrap();
+    }
+
+    fn fail_pr_view(&self) {
+        let _ = fs::remove_file(&self.pr_view);
+    }
+
+    fn fail_threads(&self) {
+        let _ = fs::remove_file(&self.threads);
+    }
+
+    fn make_unexecutable(&self) {
+        fs::set_permissions(self.bin.join("gh"), fs::Permissions::from_mode(0o644)).unwrap();
+    }
+}
+
+/// Makes `HOME` a repo on branch `feature` and puts a `gh` in a bin dir
+/// under it that answers `gh pr view` with `pr_view` and `gh api graphql`
+/// with `threads`, or fails that call when `threads` is `None`.
+fn fake_gh(sandbox: &Sandbox, pr_view: &str, threads: Option<&str>) -> FakeGh {
+    let home = sandbox.home();
+    fs::create_dir_all(home.join(".git")).unwrap();
+    fs::write(home.join(".git/HEAD"), "ref: refs/heads/feature\n").unwrap();
+
+    let bin = home.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let pr_view_path = home.join("gh-pr-view.json");
+    fs::write(&pr_view_path, pr_view).unwrap();
+    let threads_path = home.join("gh-threads.json");
+    if let Some(threads) = threads {
+        fs::write(&threads_path, threads).unwrap();
+    }
+    let log = home.join("gh-calls.log");
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\n\
+             echo \"$*\" | /usr/bin/tr '\\n' ' ' >> '{log}'\n\
+             echo >> '{log}'\n\
+             case \"$1\" in\n\
+             pr) [ -f '{pr_view}' ] && exec /bin/cat '{pr_view}' ;;\n\
+             api) [ -f '{threads}' ] && exec /bin/cat '{threads}' ;;\n\
+             esac\n\
+             exit 1\n",
+            log = log.display(),
+            pr_view = pr_view_path.display(),
+            threads = threads_path.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    FakeGh {
+        bin,
+        log,
+        pr_view: pr_view_path,
+        threads: threads_path,
+    }
+}
+
+fn refresh(sandbox: &Sandbox, gh: &FakeGh) -> String {
+    sandbox.refresh_with_env(
+        &payload(SESSION, SESSION_SPEND),
+        &["--style", "plain", "--icon-set", "plain"],
+        &[("PATH", &gh.bin)],
+    )
+}
+
+fn shown_after_fetch(sandbox: &Sandbox, gh: &FakeGh) -> String {
+    refresh(sandbox, gh);
+    sandbox.wait_for_worker("pr_", 1);
+    refresh(sandbox, gh)
+}
+
+fn cache_json_path(sandbox: &Sandbox) -> PathBuf {
+    sandbox
+        .state_files("pr_")
+        .into_iter()
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .expect("PR cache JSON should exist")
+}
+
+fn cached_timestamp(sandbox: &Sandbox) -> u64 {
+    let raw = fs::read_to_string(cache_json_path(sandbox)).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    value["timestamp"].as_u64().unwrap()
+}
+
+/// Caches an open PR with review state and Unresolved Threads under a 0 s TTL
+/// and waits for the first background fetch to finish.
+fn cached_open_pr_with_zero_ttl() -> (Sandbox, FakeGh) {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(&format!("{REVIEWS_ON}cache_ttl_seconds = 0\n"));
+    let gh = fake_gh(
+        &sandbox,
+        &pr_view("OPEN", "CHANGES_REQUESTED"),
+        Some(THREADS),
+    );
+    refresh(&sandbox, &gh);
+    sandbox.wait_for_worker("pr_", 1);
+    (sandbox, gh)
+}
+
+/// Caches an open PR with review state and Unresolved Threads under a 0 s TTL,
+/// then prepares the cache for an immediate re-fetch by lowering its stored
+/// `timestamp` (so an update is observable without sleeping) and expiring the
+/// worker lock. Returns the sandbox, fake `gh`, and original cached timestamp.
+fn cached_open_pr_ready_to_refetch() -> (Sandbox, FakeGh, u64) {
+    let (sandbox, gh) = cached_open_pr_with_zero_ttl();
+    assert_eq!(
+        refresh(&sandbox, &gh),
+        "PR #50 · changes requested · 3 unresolved"
+    );
+
+    let path = cache_json_path(&sandbox);
+    let mut value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let original_ts = value["timestamp"].as_u64().unwrap();
+    assert!(original_ts > 1);
+    value["timestamp"] = serde_json::json!(1);
+    fs::write(&path, value.to_string()).unwrap();
+    sandbox.expire_worker_locks("pr_");
+
+    (sandbox, gh, original_ts)
 }

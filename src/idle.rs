@@ -50,10 +50,6 @@ pub fn idle_seconds(path: &Path, tokens: u64, now: u64) -> Option<u64> {
 mod tests {
     use super::*;
 
-    fn snap(tokens: u64, changed_at: u64) -> Snapshot {
-        Snapshot { tokens, changed_at }
-    }
-
     #[test]
     fn test_first_observation_starts_the_clock() {
         assert_eq!(assess(None, 90_000, 1_000), snap(90_000, 1_000));
@@ -120,5 +116,11 @@ mod tests {
         assert_eq!(idle_seconds(&path, 90_000, 900), Some(0));
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    // Helpers.
+
+    fn snap(tokens: u64, changed_at: u64) -> Snapshot {
+        Snapshot { tokens, changed_at }
     }
 }
