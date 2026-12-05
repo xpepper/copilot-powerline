@@ -41,23 +41,6 @@ impl Figures {
         self.no_cache_usd - self.actual_usd
     }
 
-    fn add_step(&mut self, step: &PricedStep) {
-        self.calls += 1;
-        self.prompt_tokens += step.prompt_tokens;
-        self.cache_read_tokens += step.cache_read_tokens;
-        self.input_usd += step.input_usd;
-        self.cache_read_usd += step.cache_read_usd;
-        self.cache_write_usd += step.cache_write_usd;
-        self.cache_write_1h_usd += step.cache_write_1h_usd;
-        self.output_usd += step.output_usd;
-        self.actual_usd += step.actual_usd;
-        self.no_cache_usd += step.no_cache_usd;
-        if let Some(cost) = step.prefix_loss_cost_usd {
-            self.prefix_losses += 1;
-            self.prefix_loss_cost_usd += cost;
-        }
-    }
-
     fn add(&mut self, other: &Self) {
         self.calls += other.calls;
         self.prompt_tokens += other.prompt_tokens;
@@ -71,6 +54,26 @@ impl Figures {
         self.no_cache_usd += other.no_cache_usd;
         self.prefix_losses += other.prefix_losses;
         self.prefix_loss_cost_usd += other.prefix_loss_cost_usd;
+    }
+}
+
+impl From<&PricedStep> for Figures {
+    /// The figures of one Step: a Prefix Loss counts as one loss.
+    fn from(step: &PricedStep) -> Self {
+        Self {
+            calls: 1,
+            prompt_tokens: step.prompt_tokens,
+            cache_read_tokens: step.cache_read_tokens,
+            input_usd: step.input_usd,
+            cache_read_usd: step.cache_read_usd,
+            cache_write_usd: step.cache_write_usd,
+            cache_write_1h_usd: step.cache_write_1h_usd,
+            output_usd: step.output_usd,
+            actual_usd: step.actual_usd,
+            no_cache_usd: step.no_cache_usd,
+            prefix_losses: u64::from(step.prefix_loss_cost_usd.is_some()),
+            prefix_loss_cost_usd: step.prefix_loss_cost_usd.unwrap_or(0.0),
+        }
     }
 }
 
@@ -91,7 +94,7 @@ pub fn breakdown(steps: &[PricedStep]) -> Breakdown {
                 models.len() - 1
             }
         };
-        models[index].1.add_step(step);
+        models[index].1.add(&Figures::from(step));
     }
     // A stable sort keeps models of equal price in the order they first
     // appear.
