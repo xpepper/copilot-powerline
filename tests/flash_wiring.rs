@@ -4,19 +4,10 @@
 
 mod common;
 
-use common::{Sandbox, assert_shows};
+use common::{PLAIN, Sandbox, assert_shows};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
-
-const PLAIN: [&str; 6] = [
-    "--style",
-    "plain",
-    "--icon-set",
-    "plain",
-    "--theme",
-    "plain",
-];
 
 /// Lists the segment, with a window wide enough for the fixed timestamps.
 const LISTED: &str = "segments = [\"tokens\", \"flash\"]\n[flash]\nvisible_seconds = 4000000000\n";

@@ -6,18 +6,9 @@
 
 mod common;
 
-use common::{Sandbox, assert_shows};
+use common::{PLAIN, Sandbox, assert_shows};
 use std::fs;
 use std::path::PathBuf;
-
-const PLAIN: [&str; 6] = [
-    "--style",
-    "plain",
-    "--icon-set",
-    "plain",
-    "--theme",
-    "plain",
-];
 
 /// A main-agent Usage Record line with the given tool definition size.
 fn usage_record(tool_tokens: u64) -> String {

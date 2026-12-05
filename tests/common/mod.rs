@@ -20,6 +20,17 @@ pub const LONG_AGO: &str = "2000-01-01";
 pub const SESSION: &str = "current";
 pub const SESSION_SPEND: u64 = 5_000_000_000_000;
 
+/// Refresh arguments for the plain style, icon set and theme, so the line
+/// holds only segment text that assertions can match.
+pub const PLAIN: [&str; 6] = [
+    "--style",
+    "plain",
+    "--icon-set",
+    "plain",
+    "--theme",
+    "plain",
+];
+
 /// A refresh payload for session `session_id`, with the given session spend.
 /// The token totals are non-zero so lookups that watch them (the idle clock)
 /// take effect.
