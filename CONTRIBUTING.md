@@ -14,6 +14,16 @@ cargo test --verbose
 
 The project is a single Cargo package. Source code is in `src/`, status-line segments are in `src/segments/`, and user documentation is in `README.md`.
 
+### Agent skills
+
+This repository pins the agent skills recommended for working on it in [`skills-lock.json`](skills-lock.json). If you contribute with an AI coding agent, restore them with:
+
+```bash
+npx skills install
+```
+
+The CLI installs each pinned skill under `.agents/skills/` and links the skill directory of each detected agent to it (`.claude/skills/` for Claude Code); both locations are gitignored, so the installed skills stay out of `git status`. To recommend another skill to contributors, add it with `npx skills add <owner>/<repo>` and commit the updated lock file.
+
 ## Before opening a pull request
 
 Run the same checks that CI runs:
