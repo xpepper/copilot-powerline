@@ -110,6 +110,29 @@ fn test_report_skips_rows_without_token_details() {
     assert_eq!(stdout(&output), "No usage rows found for all history.\n");
 }
 
+#[test]
+fn test_report_rejects_status_line_flags() {
+    let sandbox = Sandbox::new();
+
+    for args in [
+        &["--init", "report"][..],
+        &["--toggle", "report"],
+        &["--style", "plain", "report"],
+        &["report", "--style", "plain"],
+    ] {
+        let output = sandbox.run(args);
+
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(stdout(&output), "", "{args:?}");
+        assert!(
+            stderr(&output).starts_with("error:"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert!(!sandbox.copilot_dir().join("powerline.toml").exists());
+}
+
 // Helpers.
 
 /// What the reference script `copilot_cache_report.py --days 0` prints

@@ -4,6 +4,9 @@ use std::path::PathBuf;
 #[derive(Parser, Debug)]
 #[command(name = "copilot-powerline")]
 #[command(author, version, about = "Customizable statusline for GitHub Copilot CLI", long_about = None)]
+// The flags below configure the status line, `--init` and `--toggle`, so a
+// subcommand refuses them rather than ignoring them.
+#[command(args_conflicts_with_subcommands = true)]
 pub struct Cli {
     /// A command to run instead of rendering the status line
     #[command(subcommand)]
