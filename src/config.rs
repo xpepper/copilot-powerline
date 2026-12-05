@@ -458,8 +458,8 @@ pub struct CacheExpiryConfig {
     pub show_tokens: bool,
 }
 
-/// The default of the deprecated `idle_seconds`, kept so the documented
-/// default in `examples/powerline.toml` still matches.
+/// The default of the deprecated `idle_seconds`, which is still parsed
+/// until it is removed but no longer read.
 fn default_cache_expiry_idle_seconds() -> u64 {
     1_800
 }
