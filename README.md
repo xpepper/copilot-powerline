@@ -103,6 +103,7 @@ Inspired by [`claude-powerline`](https://github.com/Owloops/claude-powerline).
 - **Branch Size** *(optional)*: Shows how big the current branch is compared with the remote default branch, plus the changes not committed yet (e.g. `+420 -80 · 12 files vs main · +35 -2 uncommitted`), so a pull request built over several sessions does not grow too big to review unnoticed. Measured with `git` in the background. Opt in by adding `branch_size` to `segments`.
 - **Active Model** *(optional)*: Shows the model in use and, with `auto`, which model the router picked (e.g. `Auto → Claude Opus 4.5`). Opt in by adding `model` to `segments`.
 - **Fusion Routing** *(optional)*: Shows Fusion's execution pattern, observed models and roles, handoffs, and completion state. Opt in by adding `fusion` to `segments`.
+- **Cache Cost Report**: `copilot-powerline report` looks back over past sessions and shows, per model, what prompt caching saved and what its Prefix Losses cost (see [Cache Cost Report](#cache-cost-report)).
 - **Compact Mode**: Switch to a shorter segment list and back with `copilot-powerline --toggle`, without restarting Copilot (see [Compact mode](#compact-mode)).
 - **Configurable AIC Display**: Toggle whether AI Credits (`... AIC`) appear alongside dollar amounts.
 - **Multiple Styles & Icon Sets**: Choose from `minimal`, `powerline`, `capsule`, or `plain`, with `nerd`, `emoji`, or `plain` icons.
@@ -308,12 +309,42 @@ copilot-powerline --init --config /path/to/custom-powerline.toml
 # Switch between full and compact mode
 copilot-powerline --toggle
 
+# Print the Cache Cost Report for the last 30 days, the last 7, or all history
+copilot-powerline report
+copilot-powerline report --days 7
+copilot-powerline report --days 0 --db /path/to/session-store.db
+
 # Show all options, or the installed version
 copilot-powerline --help
 copilot-powerline --version
 ```
 
 The overrides also work in the `command` of Copilot CLI's `statusLine` setting, for example `"command": "copilot-powerline --style capsule"`.
+
+### Cache Cost Report
+
+`copilot-powerline report` prints the Cache Cost Report: a look back over your past sessions that breaks their spend down by how they used the prompt cache. It reads Copilot's session database, read-only, from `~/.copilot/session-store.db` (or the file given with `--db`), and covers the last 30 days unless you pass `--days N` (`--days 0` covers all history).
+
+```text
+Report window: last 30 days (since 2026-11-05T09:12:44Z) | 1,284 model calls
+
+=== 1. BREAKDOWN BY MODEL ===
+Model                | Calls |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
+---------------------------------------------------------------------------------------------------------------------------------
+claude-sonnet-4.6    |  1101 | 91.2% |    0.41 |   12.80 |    9.73 |    8.02 |    30.96 |    103.45 |    72.49 |     14 |    3.10
+gpt-5.2              |   183 | 74.5% |    1.06 |    0.00 |    0.31 |    1.20 |     2.57 |      5.18 |     2.61 |      2 |    0.22
+---------------------------------------------------------------------------------------------------------------------------------
+TOTAL                |  1284 | 90.6% |    1.47 |   12.80 |   10.04 |    9.22 |    33.53 |    108.63 |    75.10 |     16 |    3.32
+```
+
+Each row sums one model's steps, most expensive first:
+
+- **Hit%**: the share of prompt tokens read from the prompt cache.
+- **Input$**, **Write$**, **Read$** and **Out$**: the price of uncached input, cache writes (5-minute and 1-hour), cache reads and output, at the rates Copilot recorded for each step.
+- **Actual$**: what the steps were billed.
+- **NoCache$**: the No-Cache Price, what the steps would have cost with every prompt token paid at the input rate. **Saved$** is the No-Cache Price minus the actual price.
+- **Losses**: the Prefix Losses, steps that read from the cache less than half of the prompt that the same agent sent to the same model in its previous step, when both prompts held at least 10,000 tokens. Compaction steps never count.
+- **Loss$**: the Prefix Loss Cost, what those steps paid above the cache-read rate for the prefix they lost.
 
 ---
 
