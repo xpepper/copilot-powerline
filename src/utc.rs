@@ -51,7 +51,8 @@ pub fn timestamp_ms(timestamp: &str) -> Option<u64> {
 
 /// Unix seconds as a `YYYY-MM-DDTHH:MM:SSZ` timestamp.
 pub fn format_timestamp(unix_secs: u64) -> String {
-    let days = i64::try_from(unix_secs / 86_400).unwrap_or(i64::MAX / 2);
+    // Lossless: u64::MAX / 86_400 is far below i64::MAX.
+    let days = (unix_secs / 86_400) as i64;
     let secs_of_day = unix_secs % 86_400;
 
     // Howard Hinnant's `civil_from_days`, the inverse of `midnight`.
@@ -145,6 +146,14 @@ mod tests {
         assert_eq!(format_timestamp(1_798_761_599), "2026-12-31T23:59:59Z");
         assert_eq!(format_timestamp(1_791_618_639), "2026-10-10T07:50:39Z");
         assert_eq!(format_timestamp(951_782_400), "2000-02-29T00:00:00Z");
+    }
+
+    #[test]
+    fn test_format_timestamp_past_the_first_century_of_an_era() {
+        assert_eq!(format_timestamp(4_107_587_696), "2100-03-01T12:34:56Z");
+        assert_eq!(format_timestamp(4_134_026_096), "2101-01-01T12:34:56Z");
+        assert_eq!(format_timestamp(7_289_613_296), "2200-12-31T12:34:56Z");
+        assert_eq!(format_timestamp(13_574_608_496), "2400-02-29T12:34:56Z");
     }
 
     #[test]
