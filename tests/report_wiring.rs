@@ -24,8 +24,7 @@ fn test_report_prints_the_breakdown_by_model() {
 fn test_report_reads_the_default_database() {
     let sandbox = Sandbox::new();
     let db = sandbox.copilot_dir().join("session-store.db");
-    let conn = create_usage_db(&db);
-    insert_step(&conn, "2026-11-01T10:00:00.000Z");
+    db_with_step_at(&db, "2026-11-01T10:00:00.000Z");
 
     let output = sandbox.run(&["report", "--days", "0"]);
 
@@ -41,8 +40,7 @@ fn test_report_reads_the_default_database() {
 fn test_report_covers_the_last_30_days_by_default() {
     let sandbox = Sandbox::new();
     let db = sandbox.home().join("window.db");
-    let conn = create_usage_db(&db);
-    insert_step(&conn, "2000-01-01T00:00:00.000Z");
+    let conn = db_with_step_at(&db, "2000-01-01T00:00:00.000Z");
     let recent = conn
         .query_row(
             "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')",
@@ -82,8 +80,7 @@ fn test_report_without_a_database_fails() {
 fn test_report_without_matching_rows_says_so() {
     let sandbox = Sandbox::new();
     let db = sandbox.home().join("empty.db");
-    let conn = create_usage_db(&db);
-    insert_step(&conn, "2000-01-01T00:00:00.000Z");
+    db_with_step_at(&db, "2000-01-01T00:00:00.000Z");
 
     let recent = sandbox.run(&["report", "--days", "7", "--db", db.to_str().unwrap()]);
 
@@ -115,7 +112,7 @@ fn test_report_skips_rows_without_token_details() {
 
 // Helpers.
 
-/// What `copilot_cache_report.py --days 0` (attached to issue #204) prints
+/// What the reference script `copilot_cache_report.py --days 0` prints
 /// as section 1 for `fixture_db`, with its renamed headers: `NoCache$`,
 /// `Losses` and `Loss$` for `0%Cache$`, `Misses` and `Miss+$`.
 const EXPECTED_BREAKDOWN: &str = "\
@@ -452,6 +449,13 @@ impl Step {
         )
         .unwrap();
     }
+}
+
+/// A new database at `path` holding one Step, recorded at `created_at`.
+fn db_with_step_at(path: &Path, created_at: &str) -> Connection {
+    let conn = create_usage_db(path);
+    insert_step(&conn, created_at);
+    conn
 }
 
 /// Inserts a Step of one input token recorded at `created_at`.

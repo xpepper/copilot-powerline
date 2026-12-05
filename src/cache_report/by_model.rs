@@ -7,7 +7,7 @@ use std::fmt::Write;
 /// The summed figures of a set of Steps.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Figures {
-    pub calls: u64,
+    pub steps: u64,
     pub prompt_tokens: i64,
     pub cache_read_tokens: i64,
     pub input_usd: f64,
@@ -42,7 +42,7 @@ impl Figures {
     }
 
     fn add(&mut self, other: &Self) {
-        self.calls += other.calls;
+        self.steps += other.steps;
         self.prompt_tokens += other.prompt_tokens;
         self.cache_read_tokens += other.cache_read_tokens;
         self.input_usd += other.input_usd;
@@ -61,7 +61,7 @@ impl From<&PricedStep> for Figures {
     /// The figures of one Step: a Prefix Loss counts as one loss.
     fn from(step: &PricedStep) -> Self {
         Self {
-            calls: 1,
+            steps: 1,
             prompt_tokens: step.prompt_tokens,
             cache_read_tokens: step.cache_read_tokens,
             input_usd: step.input_usd,
@@ -138,7 +138,7 @@ fn table_row(table: &mut String, label: &str, figures: &Figures) {
     let _ = writeln!(
         table,
         "{label:<20} | {:>5} | {:>4.1}% | {:>7.2} | {:>7.2} | {:>7.2} | {:>7.2} | {:>8.2} | {:>9.2} | {:>8.2} | {:>6} | {:>7.2}",
-        figures.calls,
+        figures.steps,
         figures.cache_hit_percent(),
         figures.input_usd,
         figures.cache_writes_usd(),
@@ -166,7 +166,7 @@ mod tests {
 
         let (model, a) = &result.models[1];
         assert_eq!(model, "a");
-        assert_eq!(a.calls, 2);
+        assert_eq!(a.steps, 2);
         assert_eq!(a.prompt_tokens, 2 * PROMPT);
         assert_eq!(a.cache_read_tokens, 2 * CACHE_READ);
         assert_eq!(a.input_usd, 2.0 * 0.01);
@@ -213,7 +213,7 @@ mod tests {
         let mut expected = result.models[0].1.clone();
         expected.add(&result.models[1].1);
         assert_eq!(result.total, expected);
-        assert_eq!(result.total.calls, 3);
+        assert_eq!(result.total.steps, 3);
         assert_eq!(result.total.prefix_losses, 2);
         assert_eq!(result.total.prefix_loss_cost_usd, 0.75);
         assert_eq!(result.total.actual_usd, 5.0);
