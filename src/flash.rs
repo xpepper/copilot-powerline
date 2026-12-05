@@ -45,7 +45,8 @@ pub enum Cause {
 /// The event to show at `now` (Unix seconds), from `events` oldest first. A
 /// miss beats a compaction, the most expensive miss beats the others, and
 /// otherwise the latest wins. The first Step in `events` has nothing to be
-/// compared with, so it is never a miss.
+/// compared with, so it counts only after a compaction, which is a cause on
+/// its own.
 pub fn current(events: &[MainEvent], now: u64, rule: Rule) -> Option<Flash> {
     let is_recent = |ended_ms: u64| now.saturating_sub(ended_ms / 1_000) <= rule.visible_seconds;
     let mut previous: Option<&Step> = None;
@@ -62,8 +63,7 @@ pub fn current(events: &[MainEvent], now: u64, rule: Rule) -> Option<Flash> {
                 }
             }
             MainEvent::Step(step) => {
-                if let Some(previous) = previous
-                    && is_recent(step.ended_ms)
+                if is_recent(step.ended_ms)
                     && let Some(found) =
                         miss_of(step, previous, compacted_since_previous, rule.min_tokens)
                     && miss.as_ref().is_none_or(|kept| rank(&found) >= rank(kept))
@@ -89,29 +89,33 @@ fn rank(miss: &Miss) -> (u64, u64) {
     (miss.nano_aiu.unwrap_or(0), miss.tokens)
 }
 
-fn miss_of(step: &Step, previous: &Step, compacted: bool, min_tokens: u64) -> Option<Miss> {
+fn miss_of(step: &Step, previous: Option<&Step>, compacted: bool, min_tokens: u64) -> Option<Miss> {
     let tokens = step.input_tokens.saturating_sub(step.cache_read_tokens);
     // Never a zero-token miss, even with a floor of 0.
     if tokens == 0 || tokens < min_tokens {
         return None;
     }
+    let cause = if compacted {
+        Some(Cause::Compaction)
+    } else {
+        cause_of(step, previous?)
+    };
     Some(Miss {
         tokens,
         written: step.cache_write_tokens > 0,
         nano_aiu: step.uncached_nano_aiu,
-        cause: cause_of(step, previous, compacted),
+        cause,
     })
 }
 
-/// The first cause that applies, in order of how surely it empties the cache.
-fn cause_of(step: &Step, previous: &Step, compacted: bool) -> Option<Cause> {
+/// The first cause that applies when nothing was compacted, in order of how
+/// surely it empties the cache.
+fn cause_of(step: &Step, previous: &Step) -> Option<Cause> {
     let started_ms = step.ended_ms.saturating_sub(step.duration_ms);
     let expired = previous
         .cache_expires_ms
         .is_some_and(|expires| started_ms > expires);
-    if compacted {
-        Some(Cause::Compaction)
-    } else if step.model != previous.model {
+    if step.model != previous.model {
         Some(Cause::ModelSwitch)
     } else if expired {
         Some(Cause::Idle {

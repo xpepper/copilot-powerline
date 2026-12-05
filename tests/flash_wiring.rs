@@ -270,6 +270,19 @@ fn test_step_after_a_compaction() {
 }
 
 #[test]
+fn test_step_after_a_compaction_needs_no_previous_step() {
+    let compacted = Step {
+        read: 0,
+        write: 52_000,
+        ..NEXT
+    };
+    assert_flashes(
+        &[compaction(true, "10:00:30"), compacted.line()],
+        "Flash: wrote 52k · $0.13 · compaction",
+    );
+}
+
+#[test]
 fn test_threshold_is_20k_uncached_tokens() {
     let below = Step {
         write: 19_999,
