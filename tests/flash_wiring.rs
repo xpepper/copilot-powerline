@@ -125,6 +125,14 @@ fn session(config: &str, lines: &[String]) -> Session {
     )
 }
 
+/// A Session whose first Step, `PREVIOUS`, was read and showed no Flash.
+fn session_past_its_first_step() -> Session {
+    let session = session(LISTED, &[PREVIOUS.line()]);
+    let first = session.refresh();
+    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
+    session
+}
+
 /// Refreshes once with `config` and an event log holding `lines`.
 fn refresh(config: &str, lines: &[String]) -> String {
     session(config, lines).refresh()
@@ -162,9 +170,7 @@ fn test_prompt_after_the_cache_expired() {
 
 #[test]
 fn test_the_next_refresh_reads_what_was_appended() {
-    let session = session(LISTED, &[PREVIOUS.line()]);
-    let first = session.refresh();
-    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
+    let session = session_past_its_first_step();
 
     let next = session.refresh_after(&[AFTER_EXPIRY.line()]);
     assert_shows(&next, "Flash: wrote 159k · $0.40 · idle 8m");
@@ -172,9 +178,7 @@ fn test_the_next_refresh_reads_what_was_appended() {
 
 #[test]
 fn test_the_cause_survives_output_spread_over_several_refreshes() {
-    let session = session(LISTED, &[PREVIOUS.line()]);
-    let first = session.refresh();
-    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
+    let session = session_past_its_first_step();
     // More than one Refresh reads in all, but less on each.
     let _ = session.refresh_after(&[tool_output(3 << 20, "10:00:30")]);
     let _ = session.refresh_after(&[tool_output(3 << 20, "10:01:30")]);
@@ -193,8 +197,7 @@ fn test_a_step_in_a_skipped_part_of_the_log_leaves_no_false_cause() {
         expires: Some("10:12:00"),
         ..NEXT
     };
-    let session = session(LISTED, &[PREVIOUS.line()]);
-    let _ = session.refresh();
+    let session = session_past_its_first_step();
 
     let next = session.refresh_after(&[
         warm.line(),
