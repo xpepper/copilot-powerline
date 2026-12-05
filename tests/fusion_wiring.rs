@@ -1,8 +1,9 @@
 mod common;
 
-use common::{PLAIN, Sandbox, assert_shows};
+use common::{PLAIN, Sandbox, append_event, assert_shows, session_dir, session_payload};
 use serde_json::{Value, json};
 use std::fs;
+use std::path::Path;
 
 const LISTED: &str = "segments = [\"tokens\", \"fusion\"]\n";
 
@@ -24,26 +25,42 @@ fn resolved(id: &str, pattern: &str) -> Value {
     )
 }
 
+/// A main-agent Usage Record for a phase of Fusion `current`, run on `model`.
+fn fusion_usage(model: &str, pattern: &str, phase: &str) -> Value {
+    event(
+        "session.usage_record",
+        json!({"usage": {
+            "model": model,
+            "fusion": {"fusionId": "current", "pattern": pattern, "phaseKind": phase}
+        }}),
+    )
+}
+
 fn refresh(sandbox: &Sandbox, events: &[Value]) -> String {
     refresh_as(sandbox, events, "auto")
 }
 
+/// A refresh payload for the session in `dir`, on `model`.
+fn payload(dir: &Path, model: &str) -> String {
+    session_payload(
+        dir,
+        json!({
+            "model": {"id": model, "display_name": "Copilot Fusion"},
+            "context_window": {
+                "current_context_tokens": 59000,
+                "displayed_context_limit": 200000,
+                "current_context_used_percentage": 29
+            }
+        }),
+    )
+    .to_string()
+}
+
 fn refresh_as(sandbox: &Sandbox, events: &[Value], model: &str) -> String {
-    let dir = sandbox.copilot_dir().join("session-state/wiring");
-    fs::create_dir_all(&dir).unwrap();
+    let dir = session_dir(sandbox);
     let lines: Vec<_> = events.iter().map(Value::to_string).collect();
     fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
-    let payload = json!({
-        "session_id": "wiring",
-        "transcript_path": dir,
-        "model": {"id": model, "display_name": "Copilot Fusion"},
-        "context_window": {
-            "current_context_tokens": 59000,
-            "displayed_context_limit": 200000,
-            "current_context_used_percentage": 29
-        }
-    });
-    sandbox.refresh(&payload.to_string(), &PLAIN)
+    sandbox.refresh(&payload(&dir, model), &PLAIN)
 }
 
 #[test]
@@ -66,17 +83,7 @@ fn test_shows_observed_models_and_roles_without_claiming_a_live_phase() {
     sandbox.write_config(LISTED);
     let mut events = vec![
         resolved("current", "critique"),
-        event(
-            "session.usage_record",
-            json!({"usage": {
-                "model": "actual-solver",
-                "fusion": {
-                    "fusionId": "current",
-                    "pattern": "critique",
-                    "phaseKind": "draft"
-                }
-            }}),
-        ),
+        fusion_usage("actual-solver", "critique", "draft"),
     ];
 
     let line = refresh(&sandbox, &events);
@@ -222,13 +229,7 @@ fn test_missing_or_unrecognized_telemetry_hides_quietly() {
 fn test_recent_usage_and_completion_work_without_an_older_routing_plan() {
     let sandbox = Sandbox::new();
     sandbox.write_config(LISTED);
-    let usage = event(
-        "session.usage_record",
-        json!({"usage": {
-            "model": "actual-solver",
-            "fusion": {"fusionId": "current", "pattern": "single", "phaseKind": "primary"}
-        }}),
-    );
+    let usage = fusion_usage("actual-solver", "single", "primary");
     let line = refresh(&sandbox, &[usage.clone(), usage]);
     assert_shows(&line, "Fusion: single: primary=actual-solver (observed)");
     assert_eq!(line.matches("primary=actual-solver").count(), 1);
@@ -244,6 +245,23 @@ fn test_recent_usage_and_completion_work_without_an_older_routing_plan() {
     );
     let line = refresh(&sandbox, &[completed]);
     assert_shows(&line, "Fusion: single: final=actual-solver (completed)");
+}
+
+#[test]
+fn test_a_routing_is_kept_across_megabytes_of_other_events() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(LISTED);
+    let usage = fusion_usage("actual-solver", "critique", "draft");
+    let line = refresh(&sandbox, &[resolved("current", "critique"), usage]);
+    let shown = "Fusion: critique: draft=actual-solver (observed)";
+    assert_shows(&line, shown);
+
+    // Megabytes of events, none of them about Fusion.
+    let unrelated = event("hook.start", json!({"pad": "x".repeat(2_000_000)}));
+    let dir = session_dir(&sandbox);
+    append_event(&dir, &unrelated.to_string());
+    let line = sandbox.refresh(&payload(&dir, "auto"), &PLAIN);
+    assert_shows(&line, shown);
 }
 
 #[test]
@@ -368,4 +386,22 @@ fn test_auto_routing_ignores_subagents_and_clears_on_reset_or_missing_evidence()
     );
     assert_shows(&line, "Fusion: auto: model=new-model (observed)");
     assert!(!line.contains("old-model"));
+}
+
+#[test]
+fn test_no_summary_is_kept_on_a_non_fusion_model() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(LISTED);
+    let dir = session_dir(&sandbox);
+    fs::write(
+        dir.join("events.jsonl"),
+        format!("{}\n", resolved("current", "single")),
+    )
+    .unwrap();
+
+    let line = sandbox.refresh(&payload(&dir, "direct-model"), &PLAIN);
+
+    assert_shows(&line, "Tokens:");
+    let kept = sandbox.state_files("events_");
+    assert!(kept.is_empty(), "unexpected summaries: {kept:?}");
 }

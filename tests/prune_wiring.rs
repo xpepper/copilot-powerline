@@ -31,12 +31,14 @@ fn test_refresh_prunes_stale_state_files_and_keeps_the_rest() {
     let state = sandbox.state_dir();
     fs::create_dir_all(&state).unwrap();
     let stale = touch(&state, "spend_0123456789abcdef.json", 40 * DAY);
+    let stale_events = touch(&state, "events_0123456789abcdef.json", 40 * DAY);
     let recent = touch(&state, "spend_fedcba9876543210.json", DAY);
     let mode = touch(&state, "mode", 40 * DAY);
 
     refresh(&sandbox);
 
     assert!(!stale.exists());
+    assert!(!stale_events.exists());
     assert!(recent.exists() && mode.exists());
     assert!(state.join("last_prune").exists());
 }

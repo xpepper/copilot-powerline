@@ -10,4 +10,10 @@ exclude_re = [
     # Equivalent: `<` and `<=` differ only at the exact instant the deadline
     # is reached, which no test can hit.
     'src/worker\.rs:.*replace < with <= in output_with_timeout',
+    # Equivalent: a fast path. With the check always true, lines of every
+    # other event type also reach FusionState::fold, which changes nothing
+    # for a type it does not handle. Only parsing those lines is wasted.
+    'src/events\.rs:.*replace match guard is_fusion_routing_event\(event_kind\) with true',
+    # The same check, replaced as a whole.
+    'src/events\.rs:.*replace is_fusion_routing_event -> bool with true',
 ]

@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use rusqlite::Connection;
+use serde_json::Value;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,76 @@ pub fn payload(session_id: &str, session_nano_aiu: u64) -> String {
     format!(
         r#"{{"session_id":"{session_id}","context_window":{{"current_context_tokens":1000,"displayed_context_limit":200000,"current_context_used_percentage":1,"total_input_tokens":1000,"total_output_tokens":100}},"ai_used":{{"total_nano_aiu":{session_nano_aiu}}}}}"#
     )
+}
+
+/// Appends `line` to the Event Log in the session directory `dir`, as
+/// Copilot CLI does between two Refreshes.
+pub fn append_event(dir: &Path, line: &str) {
+    let mut log = fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("events.jsonl"))
+        .unwrap();
+    log.write_all(format!("{line}\n").as_bytes()).unwrap();
+}
+
+/// Creates the directory of the Session the wiring tests refresh,
+/// `~/.copilot/session-state/wiring`, and returns it.
+pub fn session_dir(sandbox: &Sandbox) -> PathBuf {
+    let dir = sandbox.copilot_dir().join("session-state").join("wiring");
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A refresh payload for the Session in `dir`: `fields`, with the
+/// `session_id` and `transcript_path` that name it.
+pub fn session_payload(dir: &Path, mut fields: Value) -> Value {
+    fields["session_id"] = "wiring".into();
+    fields["transcript_path"] = dir.to_str().unwrap().into();
+    fields
+}
+
+/// A Copilot Session with an Event Log, refreshed with the same payload
+/// fields each time, to add to between Refreshes.
+pub struct Session {
+    pub sandbox: Sandbox,
+    pub dir: PathBuf,
+    fields: Value,
+}
+
+impl Session {
+    /// A Session in a new sandbox with `config`, whose Event Log holds
+    /// `lines` (no log when there are none), refreshed with `fields`.
+    pub fn new(config: &str, lines: &[String], fields: Value) -> Self {
+        let sandbox = Sandbox::new();
+        sandbox.write_config(config);
+        let dir = session_dir(&sandbox);
+        if !lines.is_empty() {
+            fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
+        }
+        Self {
+            sandbox,
+            dir,
+            fields,
+        }
+    }
+
+    /// The refresh payload, naming this Session.
+    pub fn payload(&self) -> Value {
+        session_payload(&self.dir, self.fields.clone())
+    }
+
+    /// Runs one refresh with the plain style.
+    pub fn refresh(&self) -> String {
+        self.sandbox.refresh(&self.payload().to_string(), &PLAIN)
+    }
+
+    /// Refreshes once more, after `lines` were appended to the Event Log.
+    pub fn refresh_after(&self, lines: &[String]) -> String {
+        for line in lines {
+            append_event(&self.dir, line);
+        }
+        self.refresh()
+    }
 }
 
 pub struct Sandbox {

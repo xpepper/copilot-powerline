@@ -4,10 +4,9 @@
 
 mod common;
 
-use common::{PLAIN, Sandbox, assert_shows};
+use common::{PLAIN, Sandbox, Session, assert_shows};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
 
 /// Lists the segment, with a window wide enough for the fixed timestamps.
 const LISTED: &str = "segments = [\"tokens\", \"flash\"]\n[flash]\nvisible_seconds = 4000000000\n";
@@ -117,19 +116,26 @@ fn compaction(success: bool, time: &str) -> String {
     )
 }
 
+/// A Session with `config` whose Event Log starts with `lines`.
+fn session(config: &str, lines: &[String]) -> Session {
+    Session::new(
+        config,
+        lines,
+        json!({"context_window": {"current_context_tokens": 140000, "displayed_context_limit": 200000}}),
+    )
+}
+
+/// A Session whose first Step, `PREVIOUS`, was read and showed no Flash.
+fn session_past_its_first_step() -> Session {
+    let session = session(LISTED, &[PREVIOUS.line()]);
+    let first = session.refresh();
+    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
+    session
+}
+
 /// Refreshes once with `config` and an event log holding `lines`.
 fn refresh(config: &str, lines: &[String]) -> String {
-    let sandbox = Sandbox::new();
-    sandbox.write_config(config);
-    let dir: PathBuf = sandbox.copilot_dir().join("session-state").join("wiring");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
-    let payload = json!({
-        "session_id": "wiring",
-        "transcript_path": dir,
-        "context_window": {"current_context_tokens": 140000, "displayed_context_limit": 200000},
-    });
-    sandbox.refresh(&payload.to_string(), &PLAIN)
+    session(config, lines).refresh()
 }
 
 #[track_caller]
@@ -144,19 +150,92 @@ fn assert_quiet(config: &str, lines: &[String]) {
     assert!(!line.contains("Flash:"), "unexpected Flash in {line:?}");
 }
 
+/// A step one minute after `PREVIOUS`'s cache expired, at 10:08.
+const AFTER_EXPIRY: Step = Step {
+    start: "10:08:00",
+    end: "10:08:10",
+    read: 0,
+    write: 159_295,
+    fresh: 3,
+    ..NEXT
+};
+
 #[test]
 fn test_prompt_after_the_cache_expired() {
-    let late = Step {
-        start: "10:08:00",
-        end: "10:08:10",
-        read: 0,
-        write: 159_295,
-        fresh: 3,
+    assert_flashes(
+        &[PREVIOUS.line(), AFTER_EXPIRY.line()],
+        "Flash: wrote 159k · $0.40 · idle 8m",
+    );
+}
+
+#[test]
+fn test_the_next_refresh_reads_what_was_appended() {
+    let session = session_past_its_first_step();
+
+    let next = session.refresh_after(&[AFTER_EXPIRY.line()]);
+    assert_shows(&next, "Flash: wrote 159k · $0.40 · idle 8m");
+}
+
+#[test]
+fn test_the_cause_survives_output_spread_over_several_refreshes() {
+    let session = session_past_its_first_step();
+    // More than one Refresh reads in all, but less on each.
+    let _ = session.refresh_after(&[tool_output(3 << 20, "10:00:30")]);
+    let _ = session.refresh_after(&[tool_output(3 << 20, "10:01:30")]);
+
+    let next = session.refresh_after(&[AFTER_EXPIRY.line()]);
+    assert_shows(&next, "Flash: wrote 159k · $0.40 · idle 8m");
+}
+
+#[test]
+fn test_a_step_in_a_skipped_part_of_the_log_leaves_no_false_cause() {
+    // The cache was warm again from 10:07, so a cause read from `PREVIOUS`
+    // (idle 8m) would be false.
+    let warm = Step {
+        start: "10:06:50",
+        end: "10:07:00",
+        expires: Some("10:12:00"),
         ..NEXT
     };
-    assert_flashes(
-        &[PREVIOUS.line(), late.line()],
-        "Flash: wrote 159k · $0.40 · idle 8m",
+    let session = session_past_its_first_step();
+
+    let next = session.refresh_after(&[
+        warm.line(),
+        tool_output(5 << 20, "10:07:30"),
+        AFTER_EXPIRY.line(),
+    ]);
+    assert_shows(&next, "Tokens:");
+    assert!(!next.contains("Flash:"), "unexpected Flash in {next:?}");
+}
+
+/// A tool's output of `len` bytes, logged at `time`.
+fn tool_output(len: usize, time: &str) -> String {
+    event(
+        "tool.execution_complete",
+        json!({"result": "x".repeat(len)}),
+        time,
+    )
+}
+
+#[test]
+fn test_events_older_than_the_flash_window_are_not_saved() {
+    // The default window is 90 s, and the examples happen on a day long past.
+    let config = "segments = [\"tokens\", \"flash\"]\n";
+    let session = session(config, &[PREVIOUS.line(), AFTER_EXPIRY.line()]);
+    let _ = session.refresh();
+
+    let summaries = session.sandbox.state_files("events_");
+    let [summary] = summaries.as_slice() else {
+        panic!("the session's summary was not saved")
+    };
+    let saved = fs::read_to_string(summary).unwrap();
+    assert!(
+        saved.contains(r#""events":[]"#),
+        "old events kept in {saved:?}"
+    );
+    assert!(
+        saved.contains(r#""previous":{"#),
+        "no Step to compare with in {saved:?}"
     );
 }
 
