@@ -49,6 +49,35 @@ pub fn timestamp_ms(timestamp: &str) -> Option<u64> {
     Some((midnight(date)? + hours * 3_600 + minutes * 60 + seconds) * 1_000 + millis)
 }
 
+/// Unix seconds as a `YYYY-MM-DDTHH:MM:SSZ` timestamp.
+pub fn format_timestamp(unix_secs: u64) -> String {
+    let days = i64::try_from(unix_secs / 86_400).unwrap_or(i64::MAX / 2);
+    let secs_of_day = unix_secs % 86_400;
+
+    // Howard Hinnant's `civil_from_days`, the inverse of `midnight`.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        secs_of_day / 3_600,
+        secs_of_day / 60 % 60,
+        secs_of_day % 60
+    )
+}
+
 /// A two-digit number from 0 to `max`.
 fn two_digits(part: &str, max: u64) -> Option<u64> {
     (part.len() == 2 && is_digits(part))
@@ -105,6 +134,31 @@ mod tests {
         assert_eq!(timestamp_ms("1970-01-02T01:02:03.004Z"), Some(90_123_004));
         assert_eq!(timestamp_ms("1970-01-01T23:59:59.5Z"), Some(86_399_500));
         assert_eq!(timestamp_ms("1970-01-01T00:00:00.123456Z"), Some(123));
+    }
+
+    #[test]
+    fn test_format_timestamp() {
+        assert_eq!(format_timestamp(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_timestamp(90_123), "1970-01-02T01:02:03Z");
+        assert_eq!(format_timestamp(951_868_799), "2000-02-29T23:59:59Z");
+        assert_eq!(format_timestamp(1_835_395_200), "2028-02-29T00:00:00Z");
+        assert_eq!(format_timestamp(1_798_761_599), "2026-12-31T23:59:59Z");
+    }
+
+    #[test]
+    fn test_format_timestamp_round_trips_through_timestamp_ms() {
+        for secs in [
+            0,
+            59,
+            3_599,
+            86_399,
+            951_868_800,
+            4_102_444_800,
+            1_798_761_600,
+        ] {
+            let text = format_timestamp(secs);
+            assert_eq!(timestamp_ms(&text), Some(secs * 1_000), "{text}");
+        }
     }
 
     #[test]

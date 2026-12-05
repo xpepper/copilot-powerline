@@ -1,0 +1,476 @@
+//! Runs `copilot-powerline report` against a throwaway `HOME` and invented
+//! usage rows. `main` routes the subcommand, so unit tests cannot see it.
+#![cfg(unix)]
+
+mod common;
+
+use common::Sandbox;
+use rusqlite::Connection;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+#[test]
+fn test_report_prints_the_breakdown_by_model() {
+    let sandbox = Sandbox::new();
+    let db = fixture_db(&sandbox);
+
+    let output = sandbox.run(&["report", "--days", "0", "--db", db.to_str().unwrap()]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), EXPECTED_BREAKDOWN);
+}
+
+#[test]
+fn test_report_reads_the_default_database() {
+    let sandbox = Sandbox::new();
+    let db = sandbox.copilot_dir().join("session-store.db");
+    let conn = create_usage_db(&db);
+    insert_step(&conn, "2026-11-01T10:00:00.000Z");
+
+    let output = sandbox.run(&["report", "--days", "0"]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).starts_with("Report window: all history | 1 model calls\n"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn test_report_covers_the_last_30_days_by_default() {
+    let sandbox = Sandbox::new();
+    let db = sandbox.home().join("window.db");
+    let conn = create_usage_db(&db);
+    insert_step(&conn, "2000-01-01T00:00:00.000Z");
+    let recent = conn
+        .query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap();
+    insert_step(&conn, &recent);
+
+    let output = sandbox.run(&["report", "--db", db.to_str().unwrap()]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let first_line = stdout(&output).lines().next().unwrap().to_string();
+    assert!(
+        first_line.starts_with("Report window: last 30 days (since ")
+            && first_line.ends_with("Z) | 1 model calls"),
+        "{first_line}"
+    );
+}
+
+#[test]
+fn test_report_without_a_database_fails() {
+    let sandbox = Sandbox::new();
+
+    let output = sandbox.run(&["report"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let expected = format!(
+        "Database not found: {}\n",
+        sandbox.copilot_dir().join("session-store.db").display()
+    );
+    assert_eq!(stderr(&output), expected);
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn test_report_without_matching_rows_says_so() {
+    let sandbox = Sandbox::new();
+    let db = sandbox.home().join("empty.db");
+    let conn = create_usage_db(&db);
+    insert_step(&conn, "2000-01-01T00:00:00.000Z");
+
+    let recent = sandbox.run(&["report", "--days", "7", "--db", db.to_str().unwrap()]);
+
+    assert!(recent.status.success(), "{}", stderr(&recent));
+    assert!(
+        stdout(&recent).starts_with("No usage rows found for last 7 days (since "),
+        "{}",
+        stdout(&recent)
+    );
+}
+
+#[test]
+fn test_report_skips_rows_without_token_details() {
+    let sandbox = Sandbox::new();
+    let db = sandbox.home().join("no-details.db");
+    let conn = create_usage_db(&db);
+    conn.execute(
+        "INSERT INTO assistant_usage_events (session_id, model, total_nano_aiu, created_at)
+         VALUES ('s1', 'm', 5, '2026-11-01T10:00:00.000Z')",
+        [],
+    )
+    .unwrap();
+
+    let output = sandbox.run(&["report", "--days", "0", "--db", db.to_str().unwrap()]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "No usage rows found for all history.\n");
+}
+
+// Helpers.
+
+/// What `copilot_cache_report.py --days 0` (attached to issue #204) prints
+/// as section 1 for `fixture_db`, with its renamed headers: `NoCache$`,
+/// `Losses` and `Loss$` for `0%Cache$`, `Misses` and `Miss+$`.
+const EXPECTED_BREAKDOWN: &str = "\
+Report window: all history | 16 model calls
+
+=== 1. BREAKDOWN BY MODEL ===
+Model                | Calls |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
+---------------------------------------------------------------------------------------------------------------------------------
+claude-large         |     8 | 21.0% |    0.64 |    1.27 |    0.04 |    0.22 |     2.17 |      2.17 |     0.01 |      3 |    0.73
+gpt-medium           |     3 | 22.9% |    0.15 |    0.00 |    0.00 |    0.04 |     0.20 |      0.24 |     0.04 |      1 |    0.05
+gemini-small         |     5 | 28.0% |    0.20 |    0.00 |    0.02 |    0.03 |     0.14 |      0.31 |     0.16 |      2 |    0.04
+---------------------------------------------------------------------------------------------------------------------------------
+TOTAL                |    16 | 22.5% |    0.99 |    1.27 |    0.07 |    0.29 |     2.51 |      2.72 |     0.21 |      6 |    0.82
+";
+
+/// Rates in nano AIU per million tokens, as Copilot records them.
+const LARGE: Rates = Rates {
+    input: 500_000_000_000,
+    cache_read: 50_000_000_000,
+    cache_write: 625_000_000_000,
+    cache_write_1h: 1_000_000_000_000,
+    output: 2_500_000_000_000,
+};
+const MEDIUM: Rates = Rates {
+    input: 125_000_000_000,
+    cache_read: 12_500_000_000,
+    cache_write: 0,
+    cache_write_1h: 0,
+    output: 1_000_000_000_000,
+};
+const SMALL: Rates = Rates {
+    input: 300_000_000_000,
+    cache_read: 75_000_000_000,
+    cache_write: 0,
+    cache_write_1h: 0,
+    output: 2_500_000_000_000,
+};
+
+struct Rates {
+    input: u64,
+    cache_read: u64,
+    cache_write: u64,
+    cache_write_1h: u64,
+    output: u64,
+}
+
+impl Rates {
+    fn of(&self, token_type: &str) -> u64 {
+        match token_type {
+            "input" => self.input,
+            "cache_read" => self.cache_read,
+            "cache_write" => self.cache_write,
+            "cache_write_1h" => self.cache_write_1h,
+            _ => self.output,
+        }
+    }
+
+    /// Token details for `counts`, each priced at these rates.
+    fn tokens(&self, counts: &[(&'static str, u64)]) -> Vec<(&'static str, u64, u64)> {
+        counts
+            .iter()
+            .map(|&(token_type, count)| (token_type, count, self.of(token_type)))
+            .collect()
+    }
+}
+
+/// A database of invented Steps over two Sessions, three models and a
+/// sub-agent, with Prefix Losses paid at each of the three rates.
+fn fixture_db(sandbox: &Sandbox) -> PathBuf {
+    let path = sandbox.home().join("fixture.db");
+    let conn = create_usage_db(&path);
+    let large = "claude-large";
+    let medium = "gpt-medium";
+    let small = "gemini-small";
+    let steps = [
+        Step {
+            created_at: "2026-11-01T10:00:00.000Z",
+            session: "s1",
+            agent: None,
+            model: large,
+            initiator: "user",
+            total: Some(42_500_000_000),
+            tokens: LARGE.tokens(&[("input", 2_000), ("cache_write", 60_000), ("output", 1_500)]),
+        },
+        Step {
+            created_at: "2026-11-01T10:01:00.000Z",
+            session: "s1",
+            agent: None,
+            model: large,
+            initiator: "agent",
+            total: Some(8_000_000_000),
+            tokens: LARGE.tokens(&[
+                ("input", 100),
+                ("cache_read", 60_000),
+                ("cache_write", 5_000),
+                ("output", 800),
+            ]),
+        },
+        // Prefix Loss paid at the cache_write rate.
+        Step {
+            created_at: "2026-11-01T10:30:00.000Z",
+            session: "s1",
+            agent: None,
+            model: large,
+            initiator: "user",
+            total: None,
+            tokens: LARGE.tokens(&[
+                ("input", 50),
+                ("cache_read", 1_000),
+                ("cache_write", 70_000),
+                ("output", 900),
+            ]),
+        },
+        // A sub-agent's first Step, then a Prefix Loss paid at the cache_write_1h rate.
+        Step {
+            created_at: "2026-11-01T10:31:00.000Z",
+            session: "s1",
+            agent: Some("task-1"),
+            model: large,
+            initiator: "sub-agent",
+            total: Some(16_250_000_000),
+            tokens: LARGE.tokens(&[("input", 30_000), ("output", 500)]),
+        },
+        Step {
+            created_at: "2026-11-01T10:32:00.000Z",
+            session: "s1",
+            agent: Some("task-1"),
+            model: large,
+            initiator: "sub-agent",
+            total: None,
+            tokens: LARGE.tokens(&[
+                ("input", 10),
+                ("cache_read", 0),
+                ("cache_write_1h", 40_000),
+                ("output", 700),
+            ]),
+        },
+        // A compaction is never a Prefix Loss, but it is the next Step's previous prompt.
+        Step {
+            created_at: "2026-11-01T10:40:00.000Z",
+            session: "s1",
+            agent: None,
+            model: large,
+            initiator: "compaction",
+            total: Some(50_000_000_000),
+            tokens: LARGE.tokens(&[("input", 80_000), ("output", 4_000)]),
+        },
+        // Prefix Loss paid at the input rate.
+        Step {
+            created_at: "2026-11-01T10:41:00.000Z",
+            session: "s1",
+            agent: None,
+            model: large,
+            initiator: "user",
+            total: Some(9_000_000_000),
+            tokens: LARGE.tokens(&[
+                ("input", 15_000),
+                ("cache_read", 2_000),
+                ("cache_write", 3_000),
+                ("output", 300),
+            ]),
+        },
+        Step {
+            created_at: "2026-11-01T10:45:00.000Z",
+            session: "s1",
+            agent: Some(""),
+            model: large,
+            initiator: "agent",
+            total: Some(3_100_000_000),
+            tokens: LARGE.tokens(&[
+                ("input", 500),
+                ("cache_read", 19_000),
+                ("cache_write", 2_000),
+                ("output", 250),
+            ]),
+        },
+        // Session s2: no billed totals, a Prefix Loss, then a Step reading exactly half.
+        Step {
+            created_at: "2026-11-02T09:00:00.000Z",
+            session: "s2",
+            agent: None,
+            model: medium,
+            initiator: "user",
+            total: None,
+            tokens: MEDIUM.tokens(&[("input", 50_000), ("output", 2_000)]),
+        },
+        Step {
+            created_at: "2026-11-02T09:05:00.000Z",
+            session: "s2",
+            agent: None,
+            model: medium,
+            initiator: "agent",
+            total: None,
+            tokens: MEDIUM.tokens(&[("input", 45_000), ("cache_read", 9_000), ("output", 1_000)]),
+        },
+        Step {
+            created_at: "2026-11-02T09:06:00.000Z",
+            session: "s2",
+            agent: None,
+            model: medium,
+            initiator: "agent",
+            total: None,
+            tokens: MEDIUM.tokens(&[("input", 26_000), ("cache_read", 27_000), ("output", 1_200)]),
+        },
+        // Prompts around the 10,000-token minimum.
+        Step {
+            created_at: "2026-11-02T09:10:00.000Z",
+            session: "s2",
+            agent: None,
+            model: small,
+            initiator: "user",
+            total: Some(400_000_000),
+            tokens: SMALL.tokens(&[("input", 9_999), ("output", 400)]),
+        },
+        Step {
+            created_at: "2026-11-02T09:11:00.000Z",
+            session: "s2",
+            agent: None,
+            model: small,
+            initiator: "agent",
+            total: Some(450_000_000),
+            tokens: SMALL.tokens(&[("input", 12_000), ("cache_read", 0), ("output", 300)]),
+        },
+        Step {
+            created_at: "2026-11-02T09:12:00.000Z",
+            session: "s2",
+            agent: None,
+            model: small,
+            initiator: "agent",
+            total: Some(380_000_000),
+            tokens: SMALL.tokens(&[("input", 10_000), ("cache_read", 0), ("output", 200)]),
+        },
+        // Two Steps recorded at the same time are read in id order.
+        Step {
+            created_at: "2026-11-02T09:13:00.000Z",
+            session: "s2",
+            agent: None,
+            model: small,
+            initiator: "agent",
+            total: None,
+            tokens: SMALL.tokens(&[("input", 30_000), ("cache_read", 1_000), ("output", 100)]),
+        },
+        Step {
+            created_at: "2026-11-02T09:13:00.000Z",
+            session: "s2",
+            agent: None,
+            model: small,
+            initiator: "agent",
+            total: None,
+            tokens: SMALL.tokens(&[("input", 5_000), ("cache_read", 25_000), ("output", 100)]),
+        },
+    ];
+    for step in &steps {
+        step.insert(&conn);
+    }
+    for session in ["s1", "s2"] {
+        conn.execute(
+            "INSERT INTO sessions (id, cwd, summary) VALUES (?1, '/work/demo', 'Invented')",
+            [session],
+        )
+        .unwrap();
+    }
+    path
+}
+
+/// Creates the tables the report reads, with the columns of Copilot's own
+/// schema that it uses, plus `sessions` for the reference script.
+fn create_usage_db(path: &Path) -> Connection {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE sessions (
+            id TEXT PRIMARY KEY,
+            cwd TEXT,
+            repository TEXT,
+            summary TEXT,
+            created_at TEXT
+        );
+        CREATE TABLE assistant_usage_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            turn_index INTEGER,
+            agent_id TEXT,
+            model TEXT NOT NULL,
+            initiator TEXT,
+            total_nano_aiu INTEGER,
+            token_details_json TEXT,
+            created_at TEXT
+        );",
+    )
+    .unwrap();
+    conn
+}
+
+/// One invented Step: its token details list `(tokenType, tokenCount,
+/// costPerBatch)` per million tokens.
+struct Step {
+    created_at: &'static str,
+    session: &'static str,
+    agent: Option<&'static str>,
+    model: &'static str,
+    initiator: &'static str,
+    total: Option<i64>,
+    tokens: Vec<(&'static str, u64, u64)>,
+}
+
+impl Step {
+    fn insert(&self, conn: &Connection) {
+        let details: Vec<serde_json::Value> = self
+            .tokens
+            .iter()
+            .map(|&(token_type, count, cost)| {
+                serde_json::json!({
+                    "batchSize": 1_000_000,
+                    "costPerBatch": cost,
+                    "tokenCount": count,
+                    "tokenType": token_type,
+                })
+            })
+            .collect();
+        conn.execute(
+            "INSERT INTO assistant_usage_events
+                (session_id, agent_id, model, initiator, total_nano_aiu, token_details_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            (
+                self.session,
+                self.agent,
+                self.model,
+                self.initiator,
+                self.total,
+                serde_json::Value::Array(details).to_string(),
+                self.created_at,
+            ),
+        )
+        .unwrap();
+    }
+}
+
+/// Inserts a Step of one input token recorded at `created_at`.
+fn insert_step(conn: &Connection, created_at: &str) {
+    conn.execute(
+        "INSERT INTO assistant_usage_events (session_id, model, token_details_json, created_at)
+         VALUES ('s1', 'm', ?1, ?2)",
+        (
+            r#"[{"batchSize":1,"costPerBatch":1,"tokenCount":1,"tokenType":"input"}]"#,
+            created_at,
+        ),
+    )
+    .unwrap();
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}

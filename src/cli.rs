@@ -1,10 +1,14 @@
-use clap::Parser;
+use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
 #[command(name = "copilot-powerline")]
 #[command(author, version, about = "Customizable statusline for GitHub Copilot CLI", long_about = None)]
 pub struct Cli {
+    /// A command to run instead of rendering the status line
+    #[command(subcommand)]
+    pub command: Option<Command>,
+
     /// Path to TOML configuration file
     #[arg(short, long, value_name = "FILE")]
     pub config: Option<PathBuf>,
@@ -54,4 +58,22 @@ pub struct Cli {
     /// Internal worker flag: also count the PR's unresolved review threads
     #[arg(long, hide = true)]
     pub show_unresolved: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Command {
+    /// Print the Cache Cost Report: spend by model, what the Prompt Cache
+    /// saved against the No-Cache Price, and the Prefix Loss Cost
+    Report(ReportArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ReportArgs {
+    /// Report on the last N days (0 for all history)
+    #[arg(long, value_name = "N", default_value_t = 30)]
+    pub days: u32,
+
+    /// Copilot's session database, opened read-only [default: ~/.copilot/session-store.db]
+    #[arg(long, value_name = "PATH")]
+    pub db: Option<PathBuf>,
 }
