@@ -89,6 +89,19 @@ pub struct RecentEvents {
 }
 
 impl RecentEvents {
+    /// The newest Step: the last one among `events`, or `previous` when they
+    /// hold none.
+    pub fn latest_step(&self) -> Option<&Step> {
+        self.events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                MainEvent::Step(step) => Some(step),
+                MainEvent::Compaction(_) => None,
+            })
+            .or(self.previous.as_ref())
+    }
+
     /// Adds `event`, the newest last, then drops the events that ended more
     /// than `seconds` before `now` (Unix seconds).
     pub fn push(&mut self, event: MainEvent, now: u64, seconds: u64) {

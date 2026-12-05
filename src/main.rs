@@ -289,9 +289,8 @@ fn main() {
         cache_trend::Signals::default()
     };
 
-    let idle_seconds = if cache_expiry::is_visible(&segments, &config.cache_expiry)
-        && let Some(id) = input.session_id.as_deref()
-    {
+    let cache_expiry_visible = cache_expiry::is_visible(&segments, &config.cache_expiry);
+    let idle_seconds = if cache_expiry_visible && let Some(id) = input.session_id.as_deref() {
         idle::idle_seconds(
             &idle::snapshot_path(id),
             input.context_window.session_tokens(),
@@ -312,6 +311,7 @@ fn main() {
     let state_path = input.session_id.as_deref().map(events::state_path);
     let event_log = if (tool_overhead::is_visible(&segments, &config.tool_overhead)
         || flash_segment::is_visible(&segments, &config.flash)
+        || cache_expiry_visible
         || fusion_wanted)
         && let Some(dir) = input.transcript_path.as_deref()
     {
@@ -341,6 +341,14 @@ fn main() {
     } else {
         None
     };
+
+    // Only main-agent Steps are kept: a sub-agent's call does not refresh the
+    // main prompt cache.
+    let cache_expires_ms = event_log
+        .as_ref()
+        .filter(|_| cache_expiry_visible)
+        .and_then(|log| log.recent.latest_step())
+        .and_then(|step| step.cache_expires_ms);
 
     let fusion_routing = event_log
         .as_ref()
@@ -420,6 +428,8 @@ fn main() {
                 if let Some(s) = render_cache_expiry_segment(
                     &input.context_window,
                     idle_seconds,
+                    cache_expires_ms,
+                    now,
                     &config.cache_expiry,
                     config.icon_set,
                     &palette,
