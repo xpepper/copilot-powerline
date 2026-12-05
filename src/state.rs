@@ -113,14 +113,14 @@ pub fn branch_file(kind: &str, repo_dir: &Path, branch: &str) -> PathBuf {
 /// status line must render even when the cache dir is read-only.
 pub fn update_snapshot<T>(path: &Path, assess: impl FnOnce(Option<T>) -> T) -> T
 where
-    T: Serialize + DeserializeOwned + PartialEq + Copy,
+    T: Serialize + DeserializeOwned + PartialEq + Clone,
 {
     let prev = fs::read_to_string(path)
         .ok()
         .and_then(|content| serde_json::from_str(&content).ok());
-    let next = assess(prev);
+    let next = assess(prev.clone());
 
-    if prev != Some(next)
+    if prev.as_ref() != Some(&next)
         && let Ok(json) = serde_json::to_string(&next)
     {
         let _ = write_private_atomic(path, json.as_bytes());

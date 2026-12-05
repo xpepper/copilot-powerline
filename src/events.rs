@@ -13,7 +13,6 @@
 
 use crate::state;
 use crate::utc;
-use crate::worker;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
@@ -441,16 +440,14 @@ pub fn read(
 ) -> Option<Summary> {
     let mut file = File::open(dir.join("events.jsonl")).ok()?;
     let len = file.metadata().ok()?.len();
-    let saved = state_path
-        .and_then(worker::read_cache::<Summary>)
-        .filter(|saved| saved.version == VERSION);
-    let next = update(saved.clone(), &mut file, len, now, visible_seconds);
-    if saved.as_ref() != Some(&next)
-        && let Some(path) = state_path
-    {
-        worker::write_cache(path, &next);
-    }
-    Some(next)
+    let mut advance = |saved: Option<Summary>| {
+        let saved = saved.filter(|saved| saved.version == VERSION);
+        update(saved, &mut file, len, now, visible_seconds)
+    };
+    Some(match state_path {
+        Some(path) => state::update_snapshot(path, advance),
+        None => advance(None),
+    })
 }
 
 /// Reads what the log has beyond `saved` into it. Without a `saved` that
