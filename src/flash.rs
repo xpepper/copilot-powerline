@@ -2,7 +2,7 @@
 //! number of tokens not read from the Prompt Cache, with its likely cause, or
 //! a compaction.
 
-use crate::events::{Compaction, MainEvent, Step};
+use crate::events::{Compaction, MainEvent, RecentEvents, Step};
 
 /// When a Step counts, and how long an event stays on screen.
 #[derive(Debug, Clone, Copy)]
@@ -42,28 +42,27 @@ pub enum Cause {
     ToolsChanged,
 }
 
-/// The event to show at `now` (Unix seconds), from `events` oldest first. A
-/// miss beats a compaction, the most expensive miss beats the others, and
-/// otherwise the latest wins. The first Step in `events` has nothing to be
-/// compared with, so it counts only after a compaction, which is a cause on
-/// its own.
-pub fn current(events: &[MainEvent], now: u64, rule: Rule) -> Option<Flash> {
-    let is_recent = |ended_ms: u64| now.saturating_sub(ended_ms / 1_000) <= rule.visible_seconds;
-    let mut previous: Option<&Step> = None;
-    let mut compacted_since_previous = false;
+/// The event to show from `recent`, which holds the main events of the
+/// visible window with the Step before them. A miss beats a compaction, the
+/// most expensive miss beats the others, and otherwise the latest wins. A
+/// Step with no Step before it counts only after a compaction, which is a
+/// cause on its own.
+pub fn current(recent: &RecentEvents, now: u64, rule: Rule) -> Option<Flash> {
+    let mut previous: Option<&Step> = recent.previous.as_ref();
+    let mut compacted_since_previous = recent.compacted_since_previous;
     let mut miss: Option<Miss> = None;
     let mut compaction: Option<&Compaction> = None;
 
-    for event in events {
+    for event in &recent.events {
         match event {
             MainEvent::Compaction(done) => {
                 compacted_since_previous = true;
-                if is_recent(done.ended_ms) {
+                if event.ended_within(now, rule.visible_seconds) {
                     compaction = Some(done);
                 }
             }
             MainEvent::Step(step) => {
-                if is_recent(step.ended_ms)
+                if event.ended_within(now, rule.visible_seconds)
                     && let Some(found) =
                         miss_of(step, previous, compacted_since_previous, rule.min_tokens)
                     && miss.as_ref().is_none_or(|kept| rank(&found) >= rank(kept))
@@ -165,11 +164,19 @@ mod tests {
         })
     }
 
+    /// The kept events of the examples: a first Step long past as the one
+    /// they are compared with, then `events`.
+    fn kept(events: Vec<MainEvent>) -> RecentEvents {
+        RecentEvents {
+            previous: Some(step(10_000, 0, 0)),
+            compacted_since_previous: false,
+            events,
+        }
+    }
+
     /// The `current` event after a first Step that is long past.
     fn shown(events: Vec<MainEvent>) -> Option<Flash> {
-        let mut all = vec![MainEvent::Step(step(10_000, 0, 0))];
-        all.extend(events);
-        current(&all, NOW, RULE)
+        current(&kept(events), NOW, RULE)
     }
 
     fn shown_miss(events: Vec<MainEvent>) -> Option<Miss> {
@@ -185,8 +192,12 @@ mod tests {
 
     /// The cause of a miss on `next` after `previous`.
     fn cause(previous: Step, next: Step) -> Option<Cause> {
-        let events = [MainEvent::Step(previous), MainEvent::Step(next)];
-        match current(&events, NOW, RULE)? {
+        let recent = RecentEvents {
+            previous: Some(previous),
+            events: vec![MainEvent::Step(next)],
+            ..Default::default()
+        };
+        match current(&recent, NOW, RULE)? {
             Flash::Miss(miss) => miss.cause,
             Flash::Compaction { .. } => None,
         }
@@ -259,7 +270,7 @@ mod tests {
 
     #[test]
     fn test_a_zero_floor_never_shows_a_zero_token_miss() {
-        let events = [
+        let events = vec![
             MainEvent::Step(step(40, 0, 0)),
             MainEvent::Step(step(10, 0, 0)),
         ];
@@ -267,7 +278,25 @@ mod tests {
             min_tokens: 0,
             ..RULE
         };
-        assert_eq!(current(&events, NOW, rule), None);
+        assert_eq!(current(&kept(events), NOW, rule), None);
+    }
+
+    #[test]
+    fn test_a_step_with_no_step_before_it_counts_only_after_a_compaction() {
+        let mut recent = RecentEvents {
+            events: vec![MainEvent::Step(step(10, 30_000, 100))],
+            ..Default::default()
+        };
+        assert_eq!(current(&recent, NOW, RULE), None);
+
+        recent.compacted_since_previous = true;
+        assert!(matches!(
+            current(&recent, NOW, RULE),
+            Some(Flash::Miss(Miss {
+                cause: Some(Cause::Compaction),
+                ..
+            }))
+        ));
     }
 
     #[test]

@@ -58,6 +58,61 @@ pub struct UsageRecord {
     pub tool_tokens: u64,
 }
 
+impl MainEvent {
+    /// When the event ended, in Unix milliseconds.
+    pub fn ended_ms(&self) -> u64 {
+        match self {
+            MainEvent::Step(step) => step.ended_ms,
+            MainEvent::Compaction(done) => done.ended_ms,
+        }
+    }
+
+    /// Whether the event ended no more than `seconds` before `now` (Unix
+    /// seconds).
+    pub fn ended_within(&self, now: u64, seconds: u64) -> bool {
+        now.saturating_sub(self.ended_ms() / 1_000) <= seconds
+    }
+}
+
+/// The main events that ended within a window of time, oldest first, and
+/// the Step before them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecentEvents {
+    /// The Step before `events`, which the first of them is compared with.
+    pub previous: Option<Step>,
+    /// Whether a compaction came between `previous` and `events`.
+    pub compacted_since_previous: bool,
+    pub events: Vec<MainEvent>,
+}
+
+impl RecentEvents {
+    /// Adds `event`, the newest last, then drops the events that ended more
+    /// than `seconds` before `now` (Unix seconds).
+    pub fn push(&mut self, event: MainEvent, now: u64, seconds: u64) {
+        self.events.push(event);
+        self.expire(now, seconds);
+    }
+
+    /// Drops the events that ended more than `seconds` before `now` (Unix
+    /// seconds). A kept Step still needs what precedes it, so the Step before
+    /// the oldest kept event is kept, with whether a compaction came between.
+    pub fn expire(&mut self, now: u64, seconds: u64) {
+        while self
+            .events
+            .first()
+            .is_some_and(|event| !event.ended_within(now, seconds))
+        {
+            match self.events.remove(0) {
+                MainEvent::Step(step) => {
+                    self.previous = Some(step);
+                    self.compacted_since_previous = false;
+                }
+                MainEvent::Compaction(_) => self.compacted_since_previous = true,
+            }
+        }
+    }
+}
+
 /// How much of the end of the Event Log is read. The latest main-agent Usage
 /// Record sat within 317 KB of the end in every one of 138 recent sessions,
 /// so a window of 1 MB finds it without reading the whole log.
@@ -278,24 +333,25 @@ fn latest_main_usage_in(dir: &Path, window: u64) -> Option<UsageRecord> {
 }
 
 /// The main agent's Steps and successful compactions in the tail of the
-/// Event Log in `dir`, oldest first. A call without tool definitions is a
-/// side call (such as one on a small model), not a Step of the conversation,
-/// so it is left out like a sub-agent's.
-pub fn main_events(dir: &Path) -> Vec<MainEvent> {
+/// Event Log in `dir` that ended within `seconds` before `now` (Unix
+/// seconds). A call without tool definitions is a side call (such as one on
+/// a small model), not a Step of the conversation, so it is left out like a
+/// sub-agent's.
+pub fn recent_events(dir: &Path, now: u64, seconds: u64) -> RecentEvents {
+    let mut recent = RecentEvents::default();
     let Some(tail) = read_tail(&dir.join("events.jsonl"), MAIN_EVENTS_WINDOW) else {
-        return Vec::new();
+        return recent;
     };
     tail.split(|&b| b == b'\n')
-        .filter_map(|line| {
-            if line.starts_with(USAGE_RECORD_PREFIX) {
-                main_step(line).map(MainEvent::Step)
-            } else if line.starts_with(COMPACTION_PREFIX) {
+        .filter_map(|line| match line.starts_with(USAGE_RECORD_PREFIX) {
+            true => main_step(line).map(MainEvent::Step),
+            false if line.starts_with(COMPACTION_PREFIX) => {
                 main_compaction(line).map(MainEvent::Compaction)
-            } else {
-                None
             }
+            false => None,
         })
-        .collect()
+        .for_each(|event| recent.push(event, now, seconds));
+    recent
 }
 
 fn main_step(line: &[u8]) -> Option<Step> {
@@ -693,5 +749,144 @@ mod tests {
         let routing = latest_fusion(done.path()).unwrap();
         assert_eq!(routing.pattern, "critique");
         assert_eq!(routing.final_model.as_deref(), Some("m-new"));
+    }
+
+    /// A main-agent Usage Record line with every field a Step is read from,
+    /// which ended at `time` (`HH:MM:SS` on the test day).
+    fn step_line(time: &str) -> String {
+        format!(
+            r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-5.5","inputTokens":120000,"cacheReadTokens":100000,"cacheWriteTokens":20000,"duration":5000,"toolTokenCount":12829,"availableToolCount":69,"copilotUsage":{{"tokenDetails":[{{"tokenType":"input","tokenCount":20000,"costPerBatch":200000000000,"batchSize":1000000}}]}}}}}},"id":"a1","parentId":"a0","timestamp":"2026-10-18T{time}.000Z"}}"#
+        )
+    }
+
+    /// A successful compaction line that ended at `time`.
+    fn compaction_line(time: &str) -> String {
+        format!(
+            r#"{{"type":"session.compaction_complete","data":{{"success":true,"preCompactionTokens":164036,"postCompactionTokens":50983}},"timestamp":"2026-10-18T{time}.000Z"}}"#
+        )
+    }
+
+    /// Unix milliseconds of `time` (`HH:MM:SS` on the test day).
+    fn at(time: &str) -> u64 {
+        utc::timestamp_ms(&format!("2026-10-18T{time}.000Z")).unwrap()
+    }
+
+    /// The test day's 10:10:00, the `now` of the examples, in Unix seconds.
+    fn now() -> u64 {
+        at("10:10:00") / 1_000
+    }
+
+    /// The Step on a record line that ended at `time`.
+    fn step(time: &str) -> MainEvent {
+        MainEvent::Step(main_step(step_line(time).as_bytes()).unwrap())
+    }
+
+    /// The successful compaction that ended at `time`.
+    fn compaction(time: &str) -> MainEvent {
+        MainEvent::Compaction(main_compaction(compaction_line(time).as_bytes()).unwrap())
+    }
+
+    /// The Step of a `step` event, to compare it with `previous`.
+    fn the_step(event: MainEvent) -> Step {
+        match event {
+            MainEvent::Step(step) => step,
+            MainEvent::Compaction(_) => unreachable!("not a Step"),
+        }
+    }
+
+    #[test]
+    fn test_an_event_is_kept_until_it_is_older_than_the_window() {
+        let kept = |time| {
+            let mut recent = RecentEvents::default();
+            recent.push(step(time), now(), 90);
+            recent.events.len()
+        };
+        assert_eq!(kept("10:08:30"), 1);
+        assert_eq!(kept("10:08:29"), 0);
+    }
+
+    #[test]
+    fn test_events_stay_in_the_order_they_happened() {
+        let mut recent = RecentEvents::default();
+        recent.push(compaction("10:08:40"), now(), 90);
+        recent.push(step("10:09:00"), now(), 90);
+        recent.push(step("10:09:30"), now(), 90);
+
+        let ends: Vec<u64> = recent.events.iter().map(MainEvent::ended_ms).collect();
+        assert_eq!(ends, [at("10:08:40"), at("10:09:00"), at("10:09:30")]);
+        assert_eq!(recent.previous, None);
+    }
+
+    #[test]
+    fn test_a_step_that_ages_out_stays_as_the_one_the_kept_steps_are_compared_with() {
+        let mut recent = RecentEvents::default();
+        recent.push(step("10:00:00"), now(), 90);
+        recent.push(step("10:09:00"), now(), 90);
+
+        assert_eq!(recent.previous, Some(the_step(step("10:00:00"))));
+        assert!(!recent.compacted_since_previous);
+        assert_eq!(recent.events, [step("10:09:00")]);
+    }
+
+    #[test]
+    fn test_events_age_out_as_time_passes_without_new_ones() {
+        let mut recent = RecentEvents::default();
+        recent.push(step("10:09:30"), now(), 90);
+        assert_eq!(recent.events, [step("10:09:30")]);
+
+        // The Step is 90 s old at 10:11:00 and one second too old after it.
+        recent.expire(at("10:11:00") / 1_000, 90);
+        assert_eq!(recent.events, [step("10:09:30")]);
+        recent.expire(at("10:11:01") / 1_000, 90);
+        assert_eq!(recent.events, []);
+        assert_eq!(recent.previous, Some(the_step(step("10:09:30"))));
+    }
+
+    #[test]
+    fn test_a_compaction_that_ages_out_is_still_known_to_precede_the_kept_steps() {
+        let mut recent = RecentEvents::default();
+        recent.push(step("09:50:00"), now(), 90);
+        recent.push(compaction("10:00:30"), now(), 90);
+        recent.push(step("10:09:00"), now(), 90);
+
+        assert_eq!(
+            recent.previous.as_ref().map(|step| step.ended_ms),
+            Some(at("09:50:00"))
+        );
+        assert!(recent.compacted_since_previous);
+        assert_eq!(recent.events, [step("10:09:00")]);
+    }
+
+    #[test]
+    fn test_the_kept_step_is_the_one_right_before_the_kept_events() {
+        let mut recent = RecentEvents::default();
+        for event in [
+            step("09:40:00"),
+            compaction("09:45:00"),
+            step("10:08:00"),
+            compaction("10:09:30"),
+            step("10:09:50"),
+        ] {
+            recent.push(event, now(), 90);
+        }
+
+        assert_eq!(
+            recent.previous.as_ref().map(|step| step.ended_ms),
+            Some(at("10:08:00"))
+        );
+        // The aged-out compaction came before that Step, and the later one
+        // is still among the kept events.
+        assert!(!recent.compacted_since_previous);
+        assert_eq!(recent.events, [compaction("10:09:30"), step("10:09:50")]);
+    }
+
+    #[test]
+    fn test_a_compaction_with_no_step_before_it_is_remembered_on_its_own() {
+        let mut recent = RecentEvents::default();
+        recent.push(compaction("10:00:30"), now(), 90);
+
+        assert_eq!(recent.events, []);
+        assert_eq!(recent.previous, None);
+        assert!(recent.compacted_since_previous);
     }
 }

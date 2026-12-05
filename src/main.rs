@@ -313,9 +313,10 @@ fn main() {
     let recent_flash = if flash_segment::is_visible(&segments, &config.flash)
         && let Some(dir) = input.transcript_path.as_deref()
     {
+        let now = github::current_timestamp();
         flash::current(
-            &events::main_events(Path::new(dir)),
-            github::current_timestamp(),
+            &events::recent_events(Path::new(dir), now, config.flash.visible_seconds),
+            now,
             flash::Rule {
                 min_tokens: config.flash.min_tokens,
                 visible_seconds: config.flash.visible_seconds,
