@@ -1,9 +1,9 @@
 mod common;
 
-use common::{PLAIN, Sandbox, append_event, assert_shows};
+use common::{PLAIN, Sandbox, append_event, assert_shows, session_dir, session_payload};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const LISTED: &str = "segments = [\"tokens\", \"fusion\"]\n";
 
@@ -29,25 +29,19 @@ fn refresh(sandbox: &Sandbox, events: &[Value]) -> String {
     refresh_as(sandbox, events, "auto")
 }
 
-/// The session directory whose Event Log the refreshes read.
-fn session_dir(sandbox: &Sandbox) -> PathBuf {
-    let dir = sandbox.copilot_dir().join("session-state/wiring");
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 /// A refresh payload for the session in `dir`, on `model`.
 fn payload(dir: &Path, model: &str) -> String {
-    json!({
-        "session_id": "wiring",
-        "transcript_path": dir,
-        "model": {"id": model, "display_name": "Copilot Fusion"},
-        "context_window": {
-            "current_context_tokens": 59000,
-            "displayed_context_limit": 200000,
-            "current_context_used_percentage": 29
-        }
-    })
+    session_payload(
+        dir,
+        json!({
+            "model": {"id": model, "display_name": "Copilot Fusion"},
+            "context_window": {
+                "current_context_tokens": 59000,
+                "displayed_context_limit": 200000,
+                "current_context_used_percentage": 29
+            }
+        }),
+    )
     .to_string()
 }
 

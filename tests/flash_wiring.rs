@@ -4,10 +4,9 @@
 
 mod common;
 
-use common::{PLAIN, Sandbox, append_event, assert_shows};
+use common::{PLAIN, Sandbox, Session, assert_shows};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
 
 /// Lists the segment, with a window wide enough for the fixed timestamps.
 const LISTED: &str = "segments = [\"tokens\", \"flash\"]\n[flash]\nvisible_seconds = 4000000000\n";
@@ -117,44 +116,18 @@ fn compaction(success: bool, time: &str) -> String {
     )
 }
 
-/// A session with an Event Log, to add to between Refreshes.
-struct Session {
-    sandbox: Sandbox,
-    dir: PathBuf,
-}
-
-impl Session {
-    /// A session whose Event Log starts with `lines`.
-    fn new(config: &str, lines: &[String]) -> Self {
-        let sandbox = Sandbox::new();
-        sandbox.write_config(config);
-        let dir: PathBuf = sandbox.copilot_dir().join("session-state").join("wiring");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
-        Self { sandbox, dir }
-    }
-
-    fn refresh(&self) -> String {
-        let payload = json!({
-            "session_id": "wiring",
-            "transcript_path": self.dir,
-            "context_window": {"current_context_tokens": 140000, "displayed_context_limit": 200000},
-        });
-        self.sandbox.refresh(&payload.to_string(), &PLAIN)
-    }
-
-    /// Refreshes once more, after `lines` were appended to the Event Log.
-    fn refresh_after(&self, lines: &[String]) -> String {
-        for line in lines {
-            append_event(&self.dir, line);
-        }
-        self.refresh()
-    }
+/// A Session with `config` whose Event Log starts with `lines`.
+fn session(config: &str, lines: &[String]) -> Session {
+    Session::new(
+        config,
+        lines,
+        json!({"context_window": {"current_context_tokens": 140000, "displayed_context_limit": 200000}}),
+    )
 }
 
 /// Refreshes once with `config` and an event log holding `lines`.
 fn refresh(config: &str, lines: &[String]) -> String {
-    Session::new(config, lines).refresh()
+    session(config, lines).refresh()
 }
 
 #[track_caller]
@@ -189,7 +162,7 @@ fn test_prompt_after_the_cache_expired() {
 
 #[test]
 fn test_the_next_refresh_reads_what_was_appended() {
-    let session = Session::new(LISTED, &[PREVIOUS.line()]);
+    let session = session(LISTED, &[PREVIOUS.line()]);
     let first = session.refresh();
     assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
 
@@ -199,7 +172,7 @@ fn test_the_next_refresh_reads_what_was_appended() {
 
 #[test]
 fn test_the_cause_survives_output_spread_over_several_refreshes() {
-    let session = Session::new(LISTED, &[PREVIOUS.line()]);
+    let session = session(LISTED, &[PREVIOUS.line()]);
     let first = session.refresh();
     assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
     // More than one Refresh reads in all, but less on each.
@@ -220,7 +193,7 @@ fn test_a_step_in_a_skipped_part_of_the_log_leaves_no_false_cause() {
         expires: Some("10:12:00"),
         ..NEXT
     };
-    let session = Session::new(LISTED, &[PREVIOUS.line()]);
+    let session = session(LISTED, &[PREVIOUS.line()]);
     let _ = session.refresh();
 
     let next = session.refresh_after(&[
@@ -245,7 +218,7 @@ fn tool_output(len: usize, time: &str) -> String {
 fn test_events_older_than_the_flash_window_are_not_saved() {
     // The default window is 90 s, and the examples happen on a day long past.
     let config = "segments = [\"tokens\", \"flash\"]\n";
-    let session = Session::new(config, &[PREVIOUS.line(), AFTER_EXPIRY.line()]);
+    let session = session(config, &[PREVIOUS.line(), AFTER_EXPIRY.line()]);
     let _ = session.refresh();
 
     let summaries = session.sandbox.state_files("events_");
