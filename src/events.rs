@@ -382,21 +382,22 @@ pub struct Summary {
 
 impl Summary {
     /// Folds one whole line of the Event Log into the summary.
-    fn fold(&mut self, line: &[u8], now: u64, keep_seconds: u64) {
+    fn fold(&mut self, line: &[u8], now: u64, visible_seconds: u64) {
         match kind(line).as_deref() {
             Some("session.usage_record") => {
                 if let Some(usage) = main_agent_usage(line) {
                     self.usage = Some(usage);
                 }
                 if let Some(step) = main_step(line) {
-                    self.recent.push(MainEvent::Step(step), now, keep_seconds);
+                    self.recent
+                        .push(MainEvent::Step(step), now, visible_seconds);
                 }
                 self.fusion.fold(line);
             }
             Some("session.compaction_complete") => {
                 if let Some(done) = main_compaction(line) {
                     self.recent
-                        .push(MainEvent::Compaction(done), now, keep_seconds);
+                        .push(MainEvent::Compaction(done), now, visible_seconds);
                 }
             }
             Some(event_kind) if is_fusion_routing_event(event_kind) => {
@@ -429,15 +430,21 @@ pub fn state_path(session_id: &str) -> PathBuf {
 ///
 /// A Refresh reads only what the log has beyond the point the last one
 /// stopped at. A log that is shorter there, or whose bytes there differ, was
-/// rewritten or truncated, so it is read again from its end. Main
-/// events older than `keep_seconds` before `now` (Unix seconds) are left out.
-pub fn read(state_path: Option<&Path>, dir: &Path, now: u64, keep_seconds: u64) -> Option<Summary> {
+/// rewritten or truncated, so it is read again from its end. Main events
+/// that ended more than `visible_seconds` (the Flash window,
+/// `flash.visible_seconds`) before `now` (Unix seconds) are left out.
+pub fn read(
+    state_path: Option<&Path>,
+    dir: &Path,
+    now: u64,
+    visible_seconds: u64,
+) -> Option<Summary> {
     let mut file = File::open(dir.join("events.jsonl")).ok()?;
     let len = file.metadata().ok()?.len();
     let saved = state_path
         .and_then(worker::read_cache::<Summary>)
         .filter(|saved| saved.version == VERSION);
-    let next = update(saved.clone(), &mut file, len, now, keep_seconds);
+    let next = update(saved.clone(), &mut file, len, now, visible_seconds);
     if saved.as_ref() != Some(&next)
         && let Some(path) = state_path
     {
@@ -454,7 +461,7 @@ fn update(
     file: &mut File,
     len: u64,
     now: u64,
-    keep_seconds: u64,
+    visible_seconds: u64,
 ) -> Summary {
     let window_start = len.saturating_sub(WINDOW);
     let (mut summary, mut from) = match saved {
@@ -501,9 +508,9 @@ fn update(
         .rposition(|&b| b == b'\n')
         .map_or(0, |end| end as u64 + 1);
     for line in body[..whole as usize].split(|&b| b == b'\n') {
-        summary.fold(line, now, keep_seconds);
+        summary.fold(line, now, visible_seconds);
     }
-    summary.recent.expire(now, keep_seconds);
+    summary.recent.expire(now, visible_seconds);
     summary.stopped_at(file, from + whole);
     summary
 }
