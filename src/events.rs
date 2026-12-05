@@ -177,7 +177,7 @@ impl FusionState {
     }
 
     /// Folds the event on `line` into the state, when it is the main agent's.
-    fn read(&mut self, line: &[u8]) {
+    fn fold(&mut self, line: &[u8]) {
         if let Ok(event) = serde_json::from_slice::<FusionEvent>(line)
             && event.agent_id.is_none()
         {
@@ -388,7 +388,7 @@ impl Summary {
                 if let Some(step) = main_step(line) {
                     self.recent.push(MainEvent::Step(step), now, keep_seconds);
                 }
-                self.fusion.read(line);
+                self.fusion.fold(line);
             }
             Some("session.compaction_complete") => {
                 if let Some(done) = main_compaction(line) {
@@ -397,7 +397,7 @@ impl Summary {
                 }
             }
             Some(event_kind) if is_fusion_routing_event(event_kind) => {
-                self.fusion.read(line);
+                self.fusion.fold(line);
             }
             _ => {}
         }
@@ -425,7 +425,7 @@ pub fn state_path(session_id: &str) -> PathBuf {
 ///
 /// A Refresh reads only what the log has beyond the point the last one
 /// stopped at. A log that is shorter there, or whose bytes there differ, was
-/// rewritten (a rewind truncates it), so it is read again from its end. Main
+/// rewritten or truncated, so it is read again from its end. Main
 /// events older than `keep_seconds` before `now` (Unix seconds) are left out.
 pub fn read(state_path: Option<&Path>, dir: &Path, now: u64, keep_seconds: u64) -> Option<Summary> {
     let mut file = File::open(dir.join("events.jsonl")).ok()?;
@@ -517,19 +517,22 @@ fn fingerprint(file: &mut File, offset: u64) -> u64 {
 /// An Event Log line that starts with its type field, as Copilot CLI writes
 /// every one.
 const TYPE_FIRST: &[u8] = br#"{"type":""#;
+
+/// A type field, wherever a line keeps it.
 const QUOTED_TYPE: &[u8] = br#""type":""#;
 
 /// The type of the event on `line`. Copilot CLI writes it as the first field,
 /// which is matched without a search; a line that starts with another field
 /// is read by its first `"type":"` field, wherever that is.
 fn kind(line: &[u8]) -> Option<&str> {
-    let at = if line.starts_with(TYPE_FIRST) {
-        TYPE_FIRST.len() - QUOTED_TYPE.len()
+    let after_type = if let Some(after) = line.strip_prefix(TYPE_FIRST) {
+        after
     } else {
-        line.windows(QUOTED_TYPE.len())
-            .position(|window| window == QUOTED_TYPE)?
+        let at = line
+            .windows(QUOTED_TYPE.len())
+            .position(|window| window == QUOTED_TYPE)?;
+        &line[at + QUOTED_TYPE.len()..]
     };
-    let after_type = line[at..].strip_prefix(QUOTED_TYPE)?;
     std::str::from_utf8(after_type).ok()?.split('"').next()
 }
 
@@ -1097,8 +1100,8 @@ mod tests {
         let dir = session_dir(&[first.clone(), second.clone()]);
         assert_eq!(refresh(dir.path()).recent.events, [event_of(&second)]);
 
-        // A rewind replaced the last Step, and more followed it than the log
-        // held before.
+        // The last Step was replaced, and more followed it than the log held
+        // before.
         let replaced = format!(
             r#"{},"pad":"{}"}}"#,
             step_line("10:09:30", 3_000).trim_end_matches('}'),

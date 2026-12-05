@@ -128,7 +128,7 @@ fn test_reads_the_event_log_again_when_it_was_rewritten() {
     let dir = session_dir(&sandbox, Some(68_000));
     sandbox.refresh(&payload(Some(&dir)), &PLAIN);
 
-    // A rewind replaced the log with a shorter one.
+    // The log was replaced with a shorter one.
     fs::write(
         dir.join("events.jsonl"),
         format!("{}\n", usage_record(9_000)),
