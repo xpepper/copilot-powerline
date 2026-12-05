@@ -201,6 +201,7 @@ fn test_the_next_refresh_reads_what_was_appended() {
 fn test_the_cause_survives_more_output_than_one_refresh_reads() {
     let session = Session::new(LISTED, &[PREVIOUS.line()]);
     let first = session.refresh();
+    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
     let output = event(
         "tool.execution_complete",
         json!({"result": "x".repeat(5 << 20)}),
@@ -210,7 +211,28 @@ fn test_the_cause_survives_more_output_than_one_refresh_reads() {
 
     let next = session.refresh_after(&[AFTER_EXPIRY.line()]);
     assert_shows(&next, "Flash: wrote 159k · $0.40 · idle 8m");
-    assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
+}
+
+#[test]
+fn test_events_older_than_the_flash_window_are_not_saved() {
+    // The default window is 90 s, and the examples happen on a day long past.
+    let config = "segments = [\"tokens\", \"flash\"]\n";
+    let session = Session::new(config, &[PREVIOUS.line(), AFTER_EXPIRY.line()]);
+    let _ = session.refresh();
+
+    let summaries = session.sandbox.state_files("events_");
+    let [summary] = summaries.as_slice() else {
+        panic!("the session's summary was not saved")
+    };
+    let saved = fs::read_to_string(summary).unwrap();
+    assert!(
+        saved.contains(r#""events":[]"#),
+        "old events kept in {saved:?}"
+    );
+    assert!(
+        saved.contains(r#""previous":{"#),
+        "no Step to compare with in {saved:?}"
+    );
 }
 
 #[test]
