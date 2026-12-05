@@ -7,8 +7,9 @@
 //!
 //! Each Refresh reads only what the log has beyond the point the last one
 //! stopped at, and folds it into a per-session [`Summary`]. Without a usable
-//! saved summary it reads the last [`WINDOW`] bytes, so no Refresh reads more
-//! than that however much the log has grown.
+//! saved summary, or when more than [`WINDOW`] bytes are new, it reads the
+//! last [`WINDOW`] bytes into a new one, so no Refresh reads more than that
+//! however much the log has grown.
 
 use crate::state;
 use crate::utc;
@@ -340,7 +341,8 @@ struct FusionPhase {
 }
 
 /// The most one Refresh reads of the Event Log: what the last one left
-/// unread, or the last this many bytes when that is more. Telling why a Step
+/// unread, or the last this many bytes, into a new summary, when that is
+/// more. Telling why a Step
 /// missed the cache needs the Step before it too, and large tool output or
 /// images between the two can push that one megabytes back.
 const WINDOW: u64 = 4 * 1024 * 1024;
@@ -419,8 +421,9 @@ pub fn state_path(session_id: &str) -> PathBuf {
 }
 
 /// Brings the Summary saved at `state_path` up to date with the Event Log in
-/// `dir` and saves it there. Without a `state_path`, or when the saved one
-/// does not match the log, it reads the last [`WINDOW`] bytes into a new one.
+/// `dir` and saves it there. Without a `state_path`, when the saved one does
+/// not match the log, or when more than [`WINDOW`] bytes are new since it, it
+/// reads the last [`WINDOW`] bytes into a new one.
 /// `None` when the log cannot be opened.
 ///
 /// A Refresh reads only what the log has beyond the point the last one
@@ -443,7 +446,8 @@ pub fn read(state_path: Option<&Path>, dir: &Path, now: u64, keep_seconds: u64) 
 }
 
 /// Reads what the log has beyond `saved` into it. Without a `saved` that
-/// matches the log, it reads the log's last [`WINDOW`] bytes into a new one.
+/// matches the log and is less than [`WINDOW`] bytes behind it, it reads the
+/// log's last [`WINDOW`] bytes into a new one.
 fn update(
     saved: Option<Summary>,
     file: &mut File,
@@ -451,13 +455,16 @@ fn update(
     now: u64,
     keep_seconds: u64,
 ) -> Summary {
+    let window_start = len.saturating_sub(WINDOW);
     let (mut summary, mut from) = match saved {
+        // More than a window can arrive between two Refreshes of a Session
+        // whose segments were hidden. What the skipped part held is unknown,
+        // so the log is then read like a first time.
         Some(saved)
-            if saved.offset <= len && fingerprint(file, saved.offset) == saved.fingerprint =>
+            if (window_start..=len).contains(&saved.offset)
+                && fingerprint(file, saved.offset) == saved.fingerprint =>
         {
-            // More than a window can arrive between two Refreshes of a Session
-            // whose segments were hidden, so never read more than one.
-            let from = saved.offset.max(len.saturating_sub(WINDOW));
+            let from = saved.offset;
             (saved, from)
         }
         _ => (
@@ -465,7 +472,7 @@ fn update(
                 version: VERSION,
                 ..Default::default()
             },
-            len.saturating_sub(WINDOW),
+            window_start,
         ),
     };
 
@@ -996,8 +1003,11 @@ mod tests {
             Some(at("10:00:00"))
         );
 
+        // More than a window in all, but less on each Refresh.
+        append(dir.path(), &filler(2_100_000));
+        refresh(dir.path());
         let last = step_line("10:09:30", 2_000);
-        append(dir.path(), &filler(4_200_000));
+        append(dir.path(), &filler(2_100_000));
         append(dir.path(), &last);
         let later = refresh(dir.path());
 
@@ -1012,11 +1022,15 @@ mod tests {
     }
 
     #[test]
-    fn test_more_than_the_window_arriving_at_once_leaves_out_what_came_first() {
+    fn test_more_than_the_window_arriving_at_once_is_read_like_a_first_refresh() {
+        // What the skipped part held is unknown, so nothing read before it is
+        // kept: a Step there would be the real predecessor of `last`.
         let first = step_line("10:08:40", 1_000);
         let last = step_line("10:09:00", 3_000);
-        let dir = session_dir(std::slice::from_ref(&first));
-        assert_eq!(refresh(dir.path()).recent.events, [event_of(&first)]);
+        let dir = session_dir(&[first.clone(), resolved("f", "single")]);
+        let before = refresh(dir.path());
+        assert_eq!(before.recent.events, [event_of(&first)]);
+        assert!(before.fusion.routing().is_some());
 
         append(dir.path(), &step_line("10:08:45", 2_000));
         append(dir.path(), &filler(4_200_000));
@@ -1025,7 +1039,9 @@ mod tests {
 
         assert_eq!(summary.usage, usage(3_000));
         assert_eq!(summary.recent.previous, None);
-        assert_eq!(summary.recent.events, [event_of(&first), event_of(&last)]);
+        assert_eq!(summary.recent.events, [event_of(&last)]);
+        assert_eq!(summary.fusion.routing(), None);
+        assert_eq!(summary, read(None, dir.path(), now(), 90).unwrap());
     }
 
     #[test]
@@ -1262,7 +1278,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_routing_is_kept_however_much_is_appended_after_it() {
+    fn test_a_routing_is_kept_however_much_is_appended_over_several_refreshes() {
         let dir = session_dir(&[
             resolved("current", "critique"),
             fusion_usage("current", "critique"),
@@ -1270,7 +1286,10 @@ mod tests {
         let first = refresh(dir.path()).fusion.routing().cloned().unwrap();
         assert_eq!(first.pattern, "critique");
 
-        append(dir.path(), &filler(4_200_000));
+        // More than a window in all, but less on each Refresh.
+        append(dir.path(), &filler(2_100_000));
+        refresh(dir.path());
+        append(dir.path(), &filler(2_100_000));
 
         assert_eq!(refresh(dir.path()).fusion.routing(), Some(&first));
     }

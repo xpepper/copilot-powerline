@@ -198,19 +198,47 @@ fn test_the_next_refresh_reads_what_was_appended() {
 }
 
 #[test]
-fn test_the_cause_survives_more_output_than_one_refresh_reads() {
+fn test_the_cause_survives_output_spread_over_several_refreshes() {
     let session = Session::new(LISTED, &[PREVIOUS.line()]);
     let first = session.refresh();
     assert!(!first.contains("Flash:"), "unexpected Flash in {first:?}");
-    let output = event(
-        "tool.execution_complete",
-        json!({"result": "x".repeat(5 << 20)}),
-        "10:00:30",
-    );
-    let _ = session.refresh_after(&[output]);
+    // More than one Refresh reads in all, but less on each.
+    let _ = session.refresh_after(&[tool_output(3 << 20, "10:00:30")]);
+    let _ = session.refresh_after(&[tool_output(3 << 20, "10:01:30")]);
 
     let next = session.refresh_after(&[AFTER_EXPIRY.line()]);
     assert_shows(&next, "Flash: wrote 159k · $0.40 · idle 8m");
+}
+
+#[test]
+fn test_a_step_in_a_skipped_part_of_the_log_leaves_no_false_cause() {
+    // The cache was warm again from 10:07, so a cause read from `PREVIOUS`
+    // (idle 8m) would be false.
+    let warm = Step {
+        start: "10:06:50",
+        end: "10:07:00",
+        expires: Some("10:12:00"),
+        ..NEXT
+    };
+    let session = Session::new(LISTED, &[PREVIOUS.line()]);
+    let _ = session.refresh();
+
+    let next = session.refresh_after(&[
+        warm.line(),
+        tool_output(5 << 20, "10:07:30"),
+        AFTER_EXPIRY.line(),
+    ]);
+    assert_shows(&next, "Tokens:");
+    assert!(!next.contains("Flash:"), "unexpected Flash in {next:?}");
+}
+
+/// A tool's output of `len` bytes, logged at `time`.
+fn tool_output(len: usize, time: &str) -> String {
+    event(
+        "tool.execution_complete",
+        json!({"result": "x".repeat(len)}),
+        time,
+    )
 }
 
 #[test]

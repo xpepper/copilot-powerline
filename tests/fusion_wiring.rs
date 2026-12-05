@@ -259,7 +259,7 @@ fn test_recent_usage_and_completion_work_without_an_older_routing_plan() {
 }
 
 #[test]
-fn test_a_routing_is_kept_however_much_is_logged_after_it() {
+fn test_a_routing_is_kept_across_megabytes_of_other_events() {
     let sandbox = Sandbox::new();
     sandbox.write_config(LISTED);
     let usage = event(
@@ -273,7 +273,7 @@ fn test_a_routing_is_kept_however_much_is_logged_after_it() {
     let shown = "Fusion: critique: draft=actual-solver (observed)";
     assert_shows(&line, shown);
 
-    // More than one read of the Event Log covers, none of it about Fusion.
+    // Megabytes of events, none of them about Fusion.
     let unrelated = event("hook.start", json!({"pad": "x".repeat(2_000_000)}));
     let dir = session_dir(&sandbox);
     append_event(&dir, &unrelated.to_string());
