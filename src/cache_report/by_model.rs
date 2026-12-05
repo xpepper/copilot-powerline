@@ -111,7 +111,7 @@ pub fn render(breakdown: &Breakdown) -> String {
     let header = format!(
         "{:<20} | {:>5} | {:>5} | {:>7} | {:>7} | {:>7} | {:>7} | {:>8} | {:>9} | {:>8} | {:>6} | {:>7}",
         "Model",
-        "Calls",
+        "Steps",
         "Hit%",
         "Input$",
         "Write$",
@@ -256,7 +256,7 @@ mod tests {
             table,
             "\
 === 1. BREAKDOWN BY MODEL ===
-Model                | Calls |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
+Model                | Steps |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
 ---------------------------------------------------------------------------------------------------------------------------------
 claude-sonnet-4.6    |     1 | 25.0% |    0.01 |    0.07 |    0.02 |    0.05 |     2.00 |     10.00 |     8.00 |      1 |    0.12
 gpt-5                |     1 | 25.0% |    0.01 |    0.07 |    0.02 |    0.05 |     1.00 |     10.00 |     9.00 |      0 |    0.00

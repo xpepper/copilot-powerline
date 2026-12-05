@@ -22,9 +22,7 @@ pub fn run(db_path: &Path, days: u32, now_secs: u64) -> Result<String, String> {
     }
     let steps = steps::price_steps(&rows)?;
     Ok(format!(
-        // The window line and the Calls column keep the wording of the
-        // reference script, so the two outputs can be compared.
-        "Report window: {} | {} model calls\n\n{}",
+        "Report window: {} | {} steps\n\n{}",
         window.label,
         thousands(rows.len()),
         by_model::render(&by_model::breakdown(&steps))

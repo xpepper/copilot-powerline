@@ -30,7 +30,7 @@ fn test_report_reads_the_default_database() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(
-        stdout(&output).starts_with("Report window: all history | 1 model calls\n"),
+        stdout(&output).starts_with("Report window: all history | 1 steps\n"),
         "{}",
         stdout(&output)
     );
@@ -56,7 +56,7 @@ fn test_report_covers_the_last_30_days_by_default() {
     let first_line = stdout(&output).lines().next().unwrap().to_string();
     assert!(
         first_line.starts_with("Report window: last 30 days (since ")
-            && first_line.ends_with("Z) | 1 model calls"),
+            && first_line.ends_with("Z) | 1 steps"),
         "{first_line}"
     );
 }
@@ -113,13 +113,14 @@ fn test_report_skips_rows_without_token_details() {
 // Helpers.
 
 /// What the reference script `copilot_cache_report.py --days 0` prints
-/// as section 1 for `fixture_db`, with its renamed headers: `NoCache$`,
-/// `Losses` and `Loss$` for `0%Cache$`, `Misses` and `Miss+$`.
+/// as section 1 for `fixture_db`, in the glossary's words: `steps` and
+/// `Steps` for `model calls` and `Calls`, and `NoCache$`, `Losses` and
+/// `Loss$` for `0%Cache$`, `Misses` and `Miss+$`.
 const EXPECTED_BREAKDOWN: &str = "\
-Report window: all history | 16 model calls
+Report window: all history | 16 steps
 
 === 1. BREAKDOWN BY MODEL ===
-Model                | Calls |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
+Model                | Steps |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
 ---------------------------------------------------------------------------------------------------------------------------------
 claude-large         |     8 | 21.0% |    0.64 |    1.27 |    0.04 |    0.22 |     2.17 |      2.17 |     0.01 |      3 |    0.73
 gpt-medium           |     3 | 22.9% |    0.15 |    0.00 |    0.00 |    0.04 |     0.20 |      0.24 |     0.04 |      1 |    0.05

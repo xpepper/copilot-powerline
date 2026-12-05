@@ -326,10 +326,10 @@ The overrides also work in the `command` of Copilot CLI's `statusLine` setting, 
 `copilot-powerline report` prints the Cache Cost Report: a look back over your past sessions that breaks their spend down by how they used the prompt cache. It reads Copilot's session database, read-only, from `~/.copilot/session-store.db` (or the file given with `--db`), and covers the last 30 days unless you pass `--days N` (`--days 0` covers all history).
 
 ```text
-Report window: last 30 days (since 2026-11-05T09:12:44Z) | 1,284 model calls
+Report window: last 30 days (since 2026-11-05T09:12:44Z) | 1,284 steps
 
 === 1. BREAKDOWN BY MODEL ===
-Model                | Calls |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
+Model                | Steps |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
 ---------------------------------------------------------------------------------------------------------------------------------
 claude-sonnet-4.6    |  1101 | 91.2% |    0.41 |   12.80 |    9.73 |    8.02 |    30.96 |    103.45 |    72.49 |     14 |    3.10
 gpt-5.2              |   183 | 74.5% |    1.06 |    0.00 |    0.31 |    1.20 |     2.57 |      5.18 |     2.61 |      2 |    0.22
