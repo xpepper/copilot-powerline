@@ -143,6 +143,8 @@ mod tests {
         assert_eq!(format_timestamp(951_868_799), "2000-02-29T23:59:59Z");
         assert_eq!(format_timestamp(1_835_395_200), "2028-02-29T00:00:00Z");
         assert_eq!(format_timestamp(1_798_761_599), "2026-12-31T23:59:59Z");
+        assert_eq!(format_timestamp(1_791_618_639), "2026-10-10T07:50:39Z");
+        assert_eq!(format_timestamp(951_782_400), "2000-02-29T00:00:00Z");
     }
 
     #[test]
