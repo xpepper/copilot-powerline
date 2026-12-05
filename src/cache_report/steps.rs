@@ -275,6 +275,23 @@ mod tests {
     }
 
     #[test]
+    fn test_a_step_reading_just_over_half_the_previous_prompt_keeps_its_prefix() {
+        let steps = after_prompt(
+            10_000,
+            step().tokens(&[("input", 4_999), ("cache_read", 5_001)]),
+        );
+
+        assert_eq!(steps[1].prefix_loss_cost_usd, None);
+    }
+
+    #[test]
+    fn test_prompts_just_over_the_minimum_can_be_a_prefix_loss() {
+        let steps = after_prompt(10_001, step().tokens(&[("input", 10_001)]));
+
+        assert!(steps[1].prefix_loss_cost_usd.is_some());
+    }
+
+    #[test]
     fn test_a_previous_prompt_under_the_minimum_is_never_lost() {
         let steps = after_prompt(9_999, step().tokens(&[("input", 20_000)]));
 
