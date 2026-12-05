@@ -102,92 +102,79 @@ mod tests {
 
     #[test]
     fn test_cache_percentage_plain() {
-        let ctx = ContextWindow {
-            total_cache_read_tokens: Some(85_000),
-            total_input_tokens: Some(100_000),
-            ..Default::default()
-        };
-        let cfg = CacheConfig::default();
-        let p = Palette::for_theme("plain");
-
-        let rendered =
-            render_cache_segment(&ctx, signals(None, None), &cfg, IconSet::Plain, &p).unwrap();
-        assert_eq!(rendered, "Cache: 85%");
+        assert_eq!(
+            render_plain(
+                &ctx_at_85_pct(),
+                signals(None, None),
+                &CacheConfig::default()
+            ),
+            "Cache: 85%"
+        );
     }
 
     #[test]
     fn test_cache_emoji_icon() {
-        let ctx = ContextWindow {
-            total_cache_read_tokens: Some(85_000),
-            total_input_tokens: Some(100_000),
-            ..Default::default()
-        };
         let cfg = CacheConfig::default();
         let p = Palette::for_theme("plain");
 
-        let rendered =
-            render_cache_segment(&ctx, signals(None, None), &cfg, IconSet::Emoji, &p).unwrap();
+        let rendered = render_cache_segment(
+            &ctx_at_85_pct(),
+            signals(None, None),
+            &cfg,
+            IconSet::Emoji,
+            &p,
+        )
+        .unwrap();
         assert_eq!(rendered, "⚡ 85%");
     }
 
     #[test]
     fn test_cache_token_count_mode() {
-        let ctx = ContextWindow {
-            total_cache_read_tokens: Some(85_000),
-            total_input_tokens: Some(100_000),
-            ..Default::default()
-        };
         let cfg = CacheConfig {
             show_as_percentage: false,
             ..Default::default()
         };
-        let p = Palette::for_theme("plain");
 
-        let rendered =
-            render_cache_segment(&ctx, signals(None, None), &cfg, IconSet::Plain, &p).unwrap();
-        assert_eq!(rendered, "Cache: 85k");
+        assert_eq!(
+            render_plain(&ctx_at_85_pct(), signals(None, None), &cfg),
+            "Cache: 85k"
+        );
     }
 
     #[test]
     fn test_cache_trend_up() {
-        let p = Palette::for_theme("plain");
-        let rendered = render_cache_segment(
-            &ctx_at_60_pct(),
-            signals(Some(Trend::Up), None),
-            &CacheConfig::default(),
-            IconSet::Plain,
-            &p,
-        )
-        .unwrap();
-        assert_eq!(rendered, "Cache: 60% ↑");
+        assert_eq!(
+            render_plain(
+                &ctx_at_60_pct(),
+                signals(Some(Trend::Up), None),
+                &CacheConfig::default()
+            ),
+            "Cache: 60% ↑"
+        );
     }
 
     #[test]
     fn test_cache_trend_down() {
-        let p = Palette::for_theme("plain");
-        let rendered = render_cache_segment(
-            &ctx_at_60_pct(),
-            signals(Some(Trend::Down), None),
-            &CacheConfig::default(),
-            IconSet::Plain,
-            &p,
-        )
-        .unwrap();
-        assert_eq!(rendered, "Cache: 60% ↓");
+        assert_eq!(
+            render_plain(
+                &ctx_at_60_pct(),
+                signals(Some(Trend::Down), None),
+                &CacheConfig::default()
+            ),
+            "Cache: 60% ↓"
+        );
     }
 
     #[test]
     fn test_cache_without_trend() {
-        let p = Palette::for_theme("plain");
-        let rendered = render_cache_segment(
-            &ctx_at_60_pct(),
-            signals(None, None),
-            &CacheConfig::default(),
-            IconSet::Plain,
-            &p,
-        )
-        .unwrap();
-        assert_eq!(rendered, "Cache: 60%");
+        assert_eq!(
+            render_plain(
+                &ctx_at_60_pct(),
+                signals(None, None),
+                &CacheConfig::default()
+            ),
+            "Cache: 60%"
+        );
     }
 
     #[test]
@@ -196,16 +183,11 @@ mod tests {
             show_trend: false,
             ..Default::default()
         };
-        let p = Palette::for_theme("plain");
-        let rendered = render_cache_segment(
-            &ctx_at_60_pct(),
-            signals(Some(Trend::Down), None),
-            &cfg,
-            IconSet::Plain,
-            &p,
-        )
-        .unwrap();
-        assert_eq!(rendered, "Cache: 60%");
+
+        assert_eq!(
+            render_plain(&ctx_at_60_pct(), signals(Some(Trend::Down), None), &cfg),
+            "Cache: 60%"
+        );
     }
 
     #[test]
@@ -214,16 +196,11 @@ mod tests {
             show_as_percentage: false,
             ..Default::default()
         };
-        let p = Palette::for_theme("plain");
-        let rendered = render_cache_segment(
-            &ctx_at_60_pct(),
-            signals(Some(Trend::Down), None),
-            &cfg,
-            IconSet::Plain,
-            &p,
-        )
-        .unwrap();
-        assert_eq!(rendered, "Cache: 60k");
+
+        assert_eq!(
+            render_plain(&ctx_at_60_pct(), signals(Some(Trend::Down), None), &cfg),
+            "Cache: 60k"
+        );
     }
 
     #[test]
@@ -242,32 +219,28 @@ mod tests {
 
     #[test]
     fn test_recent_miss_shown_after_the_rate() {
-        let p = Palette::for_theme("plain");
-        let rendered = render_cache_segment(
-            &ctx_after_miss(),
-            signals(None, Some(133_000)),
-            &CacheConfig::default(),
-            IconSet::Plain,
-            &p,
-        )
-        .unwrap();
-        assert_eq!(rendered, "Cache: 94% · miss 133k");
+        assert_eq!(
+            render_plain(
+                &ctx_after_miss(),
+                signals(None, Some(133_000)),
+                &CacheConfig::default()
+            ),
+            "Cache: 94% · miss 133k"
+        );
     }
 
     #[test]
     fn test_recent_miss_follows_the_trend_arrow() {
         // The call after a miss is well cached: the arrow says so, and the
         // miss stays visible next to it.
-        let p = Palette::for_theme("plain");
-        let rendered = render_cache_segment(
-            &ctx_after_miss(),
-            signals(Some(Trend::Up), Some(133_000)),
-            &CacheConfig::default(),
-            IconSet::Plain,
-            &p,
-        )
-        .unwrap();
-        assert_eq!(rendered, "Cache: 94% ↑ · miss 133k");
+        assert_eq!(
+            render_plain(
+                &ctx_after_miss(),
+                signals(Some(Trend::Up), Some(133_000)),
+                &CacheConfig::default()
+            ),
+            "Cache: 94% ↑ · miss 133k"
+        );
     }
 
     #[test]
@@ -290,16 +263,11 @@ mod tests {
             show_as_percentage: false,
             ..Default::default()
         };
-        let p = Palette::for_theme("plain");
-        let rendered = render_cache_segment(
-            &ctx_after_miss(),
-            signals(None, Some(133_000)),
-            &cfg,
-            IconSet::Plain,
-            &p,
-        )
-        .unwrap();
-        assert_eq!(rendered, "Cache: 2.0M · miss 133k");
+
+        assert_eq!(
+            render_plain(&ctx_after_miss(), signals(None, Some(133_000)), &cfg),
+            "Cache: 2.0M · miss 133k"
+        );
     }
 
     #[test]
@@ -308,16 +276,11 @@ mod tests {
             show_last_miss: false,
             ..Default::default()
         };
-        let p = Palette::for_theme("plain");
-        let rendered = render_cache_segment(
-            &ctx_after_miss(),
-            signals(None, Some(133_000)),
-            &cfg,
-            IconSet::Plain,
-            &p,
-        )
-        .unwrap();
-        assert_eq!(rendered, "Cache: 94%");
+
+        assert_eq!(
+            render_plain(&ctx_after_miss(), signals(None, Some(133_000)), &cfg),
+            "Cache: 94%"
+        );
     }
 
     #[test]
@@ -355,8 +318,22 @@ mod tests {
 
     // Helpers.
 
+    /// The segment rendered with `IconSet::Plain` in the plain theme.
+    fn render_plain(ctx: &ContextWindow, signals: Signals, config: &CacheConfig) -> String {
+        let palette = Palette::for_theme("plain");
+        render_cache_segment(ctx, signals, config, IconSet::Plain, &palette).unwrap()
+    }
+
     fn signals(trend: Option<Trend>, recent_miss: Option<u64>) -> Signals {
         Signals { trend, recent_miss }
+    }
+
+    fn ctx_at_85_pct() -> ContextWindow {
+        ContextWindow {
+            total_cache_read_tokens: Some(85_000),
+            total_input_tokens: Some(100_000),
+            ..Default::default()
+        }
     }
 
     fn ctx_at_60_pct() -> ContextWindow {
