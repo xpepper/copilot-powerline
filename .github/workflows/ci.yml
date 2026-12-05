@@ -100,6 +100,9 @@ jobs:
       - name: Test mutants-diff script
         run: bash tests/test-mutants-diff.sh
 
+      - name: Test local check script
+        run: bash tests/test-check.sh
+
   # The release workflow publishes to crates.io, and a crates.io version
   # cannot be re-uploaded, so catch packaging problems before tagging.
   package:

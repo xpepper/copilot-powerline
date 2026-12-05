@@ -56,7 +56,7 @@ For implementation steps when adding a segment, see the [segment guide](docs/add
 
 Always follow test-first development for behavioural changes.
 
-Run the checks defined in [the CI workflow](.github/workflows/ci.yml), the source of truth for formatting, linting (including compiler warnings), tests, packaging, and release builds. Locally, run `cargo test -q` and `cargo build --release` in place of CI's `--verbose` forms, so test and build summaries stay readable.
+Run the checks defined in [the CI workflow](.github/workflows/ci.yml), the source of truth for formatting, linting (including compiler warnings), tests, packaging, and release builds. Before committing a Rust change, run `scripts/check` (formatting, clippy with warnings as errors, and tests, the gates CI enforces). Then run `cargo build --release`, in place of CI's `--verbose` forms, so the build summary stays readable.
 
 Also run these local smoke checks, which CI does not cover:
 
