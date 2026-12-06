@@ -83,6 +83,10 @@ _Avoid_: Cold start, cache flush
 A Step that read from the **Prompt Cache** less than half of the prompt that the same agent sent to the same model in its previous Step, so it paid again for context that should have been cached. Unlike a **Cache Miss**, it is measured against that previous prompt, not against a fixed number of tokens.
 _Avoid_: Prefix miss, cache wipe, mid-session miss
 
+**Model Family**:
+A group of models whose **Prompt Cache** is expected to behave alike: Claude with 5-minute cache writes, Claude with 1-hour cache writes, OpenAI and Gemini. A Claude Step belongs to the 1-hour family when it wrote 1-hour cache tokens, so one model can fall in either family from one Step to the next.
+_Avoid_: Provider family, vendor
+
 **Cold Cache**:
 A Prompt Cache that has expired, so the next Step re-reads the whole Context Window at full price. Known from the expiry time that Copilot reports with the latest main-agent Step (`cacheExpiresAt`), not from Idle Time.
 _Avoid_: Expired cache, cache expiry
