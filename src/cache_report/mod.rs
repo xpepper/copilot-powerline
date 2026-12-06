@@ -2,6 +2,7 @@
 //! over past Sessions in Copilot's database, by how they used the Prompt
 //! Cache.
 
+mod by_gap;
 mod by_model;
 mod by_session;
 mod steps;
@@ -27,11 +28,12 @@ pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<Strin
     // Each table ends with a newline, so one more separates the sections by
     // a blank line.
     Ok(format!(
-        "Report window: {} | {} steps\n\n{}\n{}",
+        "Report window: {} | {} steps\n\n{}\n{}\n{}",
         window.label,
         thousands(rows.len()),
         by_model::render(&by_model::breakdown(&steps)),
-        by_session::render(&by_session::breakdown(&steps), top, &sessions)
+        by_session::render(&by_session::breakdown(&steps), top, &sessions),
+        by_gap::render(&by_gap::breakdown(&steps))
     ))
 }
 
