@@ -3,6 +3,7 @@
 
 use crate::db::UsageRow;
 use crate::spend::NANO_AIU_PER_USD;
+use crate::utc;
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -28,6 +29,11 @@ pub struct PricedStep {
     /// `input`, `cache_read`, `cache_write` and `cache_write_1h` tokens.
     pub prompt_tokens: i64,
     pub cache_read_tokens: i64,
+    pub cache_write_1h_tokens: i64,
+    /// The Step Gap in milliseconds, for a Step that the Prefix Loss rate
+    /// counts: it passes every Prefix Loss condition but the one on the
+    /// cache read, and its time and its previous Step's are both readable.
+    pub counted_step_gap_ms: Option<i64>,
     pub input_usd: f64,
     pub cache_read_usd: f64,
     pub cache_write_usd: f64,
@@ -41,10 +47,19 @@ pub struct PricedStep {
     pub prefix_loss_cost_usd: Option<f64>,
 }
 
+/// What the next Step of a group knows of the Step before it.
+#[derive(Clone, Copy)]
+struct PreviousStep {
+    prompt_tokens: i64,
+    /// When the Step was recorded, in Unix milliseconds, if its `created_at`
+    /// is readable.
+    created_ms: Option<i64>,
+}
+
 /// Prices `rows`, given in the order they were recorded. A Step is compared
 /// with the previous Step of the same Session, agent and model.
 pub fn price_steps(rows: &[UsageRow]) -> Result<Vec<PricedStep>, String> {
-    let mut previous_prompts: HashMap<(&str, &str, &str), i64> = HashMap::new();
+    let mut previous_steps: HashMap<(&str, &str, &str), PreviousStep> = HashMap::new();
     let mut steps = Vec::with_capacity(rows.len());
     for row in rows {
         let details = TokenDetails::parse(row)?;
@@ -53,14 +68,28 @@ pub fn price_steps(rows: &[UsageRow]) -> Result<Vec<PricedStep>, String> {
             .as_deref()
             .filter(|agent| !agent.is_empty())
             .unwrap_or("main");
-        let previous_prompt = previous_prompts.insert(
+        let created_ms = row
+            .created_at
+            .as_deref()
+            .and_then(utc::timestamp_ms)
+            .and_then(|ms| i64::try_from(ms).ok());
+        let previous = previous_steps.insert(
             (&row.session_id, agent, &row.model),
-            details.prompt_tokens(),
+            PreviousStep {
+                prompt_tokens: details.prompt_tokens(),
+                created_ms,
+            },
         );
-        let prefix_loss_cost_usd = previous_prompt
+        // The previous Step, when the Step passes every Prefix Loss condition
+        // but the one on its cache read.
+        let comparable_previous = previous
             .filter(|_| row.initiator.as_deref() != Some(COMPACTION))
-            .and_then(|previous| details.prefix_loss_cost_usd(previous));
-        steps.push(details.priced(row, prefix_loss_cost_usd));
+            .filter(|previous| details.compares_with(previous.prompt_tokens));
+        let prefix_loss_cost_usd = comparable_previous
+            .and_then(|previous| details.prefix_loss_cost_usd(previous.prompt_tokens));
+        let counted_step_gap_ms =
+            comparable_previous.and_then(|previous| Some(created_ms? - previous.created_ms?));
+        steps.push(details.priced(row, prefix_loss_cost_usd, counted_step_gap_ms));
     }
     Ok(steps)
 }
@@ -180,15 +209,20 @@ impl TokenDetails {
             / NANO_AIU_PER_USD
     }
 
+    /// Whether this Step and the Step before it, which sent
+    /// `previous_prompt` tokens, both sent enough to tell a Prefix Loss.
+    fn compares_with(&self, previous_prompt: i64) -> bool {
+        previous_prompt >= PREFIX_LOSS_MIN_TOKENS && self.prompt_tokens() >= PREFIX_LOSS_MIN_TOKENS
+    }
+
     /// The Prefix Loss Cost of this Step after a Step that sent
-    /// `previous_prompt` tokens, or `None` when it kept its prefix.
+    /// `previous_prompt` tokens, or `None` when it kept its prefix. Only for
+    /// a Step that [`compares_with`](Self::compares_with) that Step.
     fn prefix_loss_cost_usd(&self, previous_prompt: i64) -> Option<f64> {
+        debug_assert!(self.compares_with(previous_prompt));
         let prompt = self.prompt_tokens();
         let cache_read = self.counts.cache_read;
-        if previous_prompt < PREFIX_LOSS_MIN_TOKENS
-            || prompt < PREFIX_LOSS_MIN_TOKENS
-            || cache_read as f64 >= PREFIX_LOSS_MAX_READ_SHARE * previous_prompt as f64
-        {
+        if cache_read as f64 >= PREFIX_LOSS_MAX_READ_SHARE * previous_prompt as f64 {
             return None;
         }
         let missed_prefix = (previous_prompt.min(prompt) - cache_read).max(0);
@@ -205,7 +239,12 @@ impl TokenDetails {
         Some(missed_prefix as f64 * (paid_rate - cache_read_rate).max(0.0) / NANO_AIU_PER_USD)
     }
 
-    fn priced(&self, row: &UsageRow, prefix_loss_cost_usd: Option<f64>) -> PricedStep {
+    fn priced(
+        &self,
+        row: &UsageRow,
+        prefix_loss_cost_usd: Option<f64>,
+        counted_step_gap_ms: Option<i64>,
+    ) -> PricedStep {
         let input_usd = self.usd(TokenType::Input);
         let cache_read_usd = self.usd(TokenType::CacheRead);
         let cache_write_usd = self.usd(TokenType::CacheWrite);
@@ -221,6 +260,8 @@ impl TokenDetails {
             model: row.model.clone(),
             prompt_tokens: self.prompt_tokens(),
             cache_read_tokens: self.counts.cache_read,
+            cache_write_1h_tokens: self.counts.cache_write_1h,
+            counted_step_gap_ms,
             input_usd,
             cache_read_usd,
             cache_write_usd,
@@ -505,6 +546,131 @@ mod tests {
         assert!(price_steps(&[row]).is_err());
     }
 
+    #[test]
+    fn test_a_step_after_a_comparable_step_has_the_step_gap_between_them_in_milliseconds() {
+        let steps = after_prompt_at(
+            10_000,
+            "2026-11-01T10:05:00.250Z",
+            step().tokens(&[("input", 10_000)]),
+        );
+
+        assert_eq!(steps[1].counted_step_gap_ms, Some(300_250));
+    }
+
+    #[test]
+    fn test_a_step_that_kept_its_prefix_is_counted_for_its_step_gap() {
+        let steps = after_prompt_at(10_000, LATER, step().tokens(&[("cache_read", 10_000)]));
+
+        assert_eq!(steps[1].prefix_loss_cost_usd, None);
+        assert_eq!(steps[1].counted_step_gap_ms, Some(60_000));
+    }
+
+    #[test]
+    fn test_prompts_at_the_minimum_are_counted_for_the_step_gap_and_prompts_under_it_are_not() {
+        for (previous, own, counted) in [
+            (10_000, 10_000, true),
+            (9_999, 10_000, false),
+            (10_000, 9_999, false),
+        ] {
+            let steps = after_prompt_at(previous, LATER, step().tokens(&[("input", own)]));
+
+            assert_eq!(
+                steps[1].counted_step_gap_ms.is_some(),
+                counted,
+                "{previous} tokens, then {own}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_the_first_step_of_a_group_has_no_step_gap() {
+        let steps = price(&[step().at(PREVIOUS_AT).tokens(&[("input", 50_000)]).row]);
+
+        assert_eq!(steps[0].counted_step_gap_ms, None);
+    }
+
+    #[test]
+    fn test_a_compaction_step_has_no_step_gap() {
+        let steps = after_prompt_at(
+            50_000,
+            LATER,
+            step().initiator("compaction").tokens(&[("input", 20_000)]),
+        );
+
+        assert_eq!(steps[1].counted_step_gap_ms, None);
+    }
+
+    #[test]
+    fn test_the_step_gap_after_a_compaction_starts_at_the_compaction() {
+        let steps = price(&[
+            step()
+                .at("2026-11-01T10:00:00.000Z")
+                .tokens(&[("input", 50_000)])
+                .row,
+            step()
+                .at("2026-11-01T10:10:00.000Z")
+                .initiator("compaction")
+                .tokens(&[("input", 20_000)])
+                .row,
+            step()
+                .at("2026-11-01T10:10:30.000Z")
+                .tokens(&[("input", 20_000)])
+                .row,
+        ]);
+
+        assert_eq!(steps[2].counted_step_gap_ms, Some(30_000));
+    }
+
+    #[test]
+    fn test_the_step_gap_runs_from_the_previous_step_of_the_same_group() {
+        let big = || step().tokens(&[("input", 20_000)]);
+        let steps = price(&[
+            big().at("2026-11-01T10:00:00.000Z").row,
+            big().agent("explore").at("2026-11-01T10:01:00.000Z").row,
+            big().model("gpt-5").at("2026-11-01T10:02:00.000Z").row,
+            big().session("other").at("2026-11-01T10:03:00.000Z").row,
+            big().at("2026-11-01T10:10:00.000Z").row,
+        ]);
+
+        let step_gaps: Vec<Option<i64>> = steps.iter().map(|s| s.counted_step_gap_ms).collect();
+        assert_eq!(step_gaps, [None, None, None, None, Some(600_000)]);
+    }
+
+    #[test]
+    fn test_a_step_without_a_readable_time_has_no_step_gap_but_can_be_a_prefix_loss() {
+        for unreadable in [None, Some("yesterday")] {
+            let steps = two_comparable_steps_at(Some(PREVIOUS_AT), unreadable);
+
+            assert_eq!(steps[1].counted_step_gap_ms, None, "{unreadable:?}");
+            assert!(steps[1].prefix_loss_cost_usd.is_some(), "{unreadable:?}");
+        }
+    }
+
+    #[test]
+    fn test_the_step_after_a_step_without_a_readable_time_has_no_step_gap() {
+        let steps = two_comparable_steps_at(None, Some(LATER));
+
+        assert_eq!(steps[1].counted_step_gap_ms, None);
+    }
+
+    #[test]
+    fn test_a_step_recorded_before_its_previous_step_has_a_negative_step_gap() {
+        let steps = two_comparable_steps_at(Some(LATER), Some(PREVIOUS_AT));
+
+        assert_eq!(steps[1].counted_step_gap_ms, Some(-60_000));
+    }
+
+    #[test]
+    fn test_sums_the_1h_cache_write_tokens_of_a_step() {
+        let step = only_step(step().tokens(&[
+            ("cache_write_1h", 1_000),
+            ("cache_write_1h", 500),
+            ("cache_write", 7),
+        ]));
+
+        assert_eq!(step.cache_write_1h_tokens, 1_500);
+    }
+
     // Helpers.
 
     /// Rates in nano AIU per token. Each is a whole number, so prices in the
@@ -514,6 +680,11 @@ mod tests {
     const CACHE_WRITE_RATE: i64 = 125;
     const CACHE_WRITE_1H_RATE: i64 = 200;
     const OUTPUT_RATE: i64 = 500;
+
+    /// When the previous Step of `after_prompt_at` was recorded, and a time a
+    /// minute later.
+    const PREVIOUS_AT: &str = "2026-11-01T10:00:00.000Z";
+    const LATER: &str = "2026-11-01T10:01:00.000Z";
 
     struct StepBuilder {
         row: UsageRow,
@@ -567,6 +738,15 @@ mod tests {
             self.row.initiator = Some(initiator.to_string());
             self
         }
+
+        fn at(self, created_at: &str) -> Self {
+            self.created_at(Some(created_at))
+        }
+
+        fn created_at(mut self, created_at: Option<&str>) -> Self {
+            self.row.created_at = created_at.map(str::to_string);
+            self
+        }
     }
 
     fn rate_of(token_type: &str) -> i64 {
@@ -603,6 +783,32 @@ mod tests {
         price(&[
             step().tokens(&[("input", previous_prompt)]).row,
             builder.row,
+        ])
+    }
+
+    /// Like `after_prompt`, with the previous Step recorded at `PREVIOUS_AT`
+    /// and `builder`'s Step at `created_at`.
+    fn after_prompt_at(
+        previous_prompt: i64,
+        created_at: &str,
+        builder: StepBuilder,
+    ) -> Vec<PricedStep> {
+        price(&[
+            step()
+                .at(PREVIOUS_AT)
+                .tokens(&[("input", previous_prompt)])
+                .row,
+            builder.at(created_at).row,
+        ])
+    }
+
+    /// Prices two Steps of the same group, recorded at `first` and `second`.
+    /// Their prompts of 20,000 uncached tokens both clear the minimum, so
+    /// only their times can keep the second Step from being counted.
+    fn two_comparable_steps_at(first: Option<&str>, second: Option<&str>) -> Vec<PricedStep> {
+        price(&[
+            step().created_at(first).tokens(&[("input", 20_000)]).row,
+            step().created_at(second).tokens(&[("input", 20_000)]).row,
         ])
     }
 

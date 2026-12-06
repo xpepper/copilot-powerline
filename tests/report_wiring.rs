@@ -15,7 +15,7 @@ fn test_report_prints_the_breakdown_by_model_and_the_most_expensive_sessions() {
 
     assert_eq!(
         report_of_fixture(&sandbox, &[]),
-        format!("{EXPECTED_BY_MODEL}\n{EXPECTED_BY_SESSION}")
+        format!("{EXPECTED_BY_MODEL}\n{EXPECTED_BY_SESSION}\n{EXPECTED_BY_STEP_GAP}")
     );
 }
 
@@ -25,8 +25,18 @@ fn test_report_lists_the_most_expensive_sessions_asked_for() {
 
     assert_eq!(
         report_of_fixture(&sandbox, &["--top", "2"]),
-        format!("{EXPECTED_BY_MODEL}\n{EXPECTED_TOP_2}")
+        format!("{EXPECTED_BY_MODEL}\n{EXPECTED_TOP_2}\n{EXPECTED_BY_STEP_GAP}")
     );
+}
+
+#[test]
+fn test_report_prints_the_prefix_loss_rate_by_step_gap_of_every_family_and_bucket() {
+    let sandbox = Sandbox::new();
+    let db = step_gap_fixture_db(&sandbox);
+
+    let report = report_of(&sandbox, &db, &[]);
+
+    assert_eq!(step_gap_section(&report), EXPECTED_STEP_GAP_FIXTURE_TABLE);
 }
 
 #[test]
@@ -184,6 +194,34 @@ Session  | Date       | Repo                   | Model              | Steps |  H
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------
 s1       | 2026-11-01 | invented-org/invented- | claude-large       |     8 | 21.0% |    1.91 |   0.04 |   0.22 |    2.17 |     2.17 |      3 |   0.73 | Invented summary of the first Session, long enough
 s2       | 2026-11-02 | invented-app           | gemini-small+1     |     8 | 24.8% |    0.35 |   0.02 |   0.07 |    0.34 |     0.54 |      3 |   0.09 |\x20
+";
+
+/// What the reference script prints as section 3 for `fixture_db`, in the
+/// glossary's words: `PREFIX LOSS RATE BY STEP GAP (PROMPTS OF >=10K
+/// TOKENS)` for `PREFIX-MISS RATE BY IDLE GAP (>=10K CONTEXT, <50% PREFIX
+/// RETAINED)`, and `<bucket> (losses/steps)` for `<bucket> (miss/tot)`. Each
+/// bucket column is three characters wider, the length the new header needs,
+/// and the last one is not padded.
+const EXPECTED_BY_STEP_GAP: &str = "\
+=== 3. PREFIX LOSS RATE BY STEP GAP (PROMPTS OF >=10K TOKENS) ===
+Family     | 0-5m (losses/steps)   | 5-30m (losses/steps)  | 30-60m (losses/steps) | >60m (losses/steps)
+--------------------------------------------------------------------------------------------------------
+Claude 5m  |  33.3% (1/3)          | 100.0% (1/1)          | -                     | -
+Claude 1h  | 100.0% (1/1)          | -                     | -                     | -
+OpenAI     |   0.0% (0/1)          | 100.0% (1/1)          | -                     | -
+Gemini     |  66.7% (2/3)          | -                     | -                     | -
+";
+
+/// What the reference script prints as section 3 for `step_gap_fixture_db`, in
+/// the words of `EXPECTED_BY_STEP_GAP`.
+const EXPECTED_STEP_GAP_FIXTURE_TABLE: &str = "\
+=== 3. PREFIX LOSS RATE BY STEP GAP (PROMPTS OF >=10K TOKENS) ===
+Family     | 0-5m (losses/steps)   | 5-30m (losses/steps)  | 30-60m (losses/steps) | >60m (losses/steps)
+--------------------------------------------------------------------------------------------------------
+Claude 5m  |  66.7% (4/6)          |  60.0% (3/5)          |  50.0% (1/2)          |   0.0% (0/1)
+Claude 1h  |  50.0% (2/4)          | -                     | -                     | 100.0% (1/1)
+OpenAI     |   6.2% (1/16)         |  50.0% (1/2)          | -                     | -
+Gemini     |  66.7% (2/3)          |  18.8% (3/16)         | -                     | 100.0% (1/1)
 ";
 
 /// Rates in nano AIU per million tokens, as Copilot records them.
@@ -468,10 +506,260 @@ fn fixture_db(sandbox: &Sandbox) -> PathBuf {
     path
 }
 
+/// The first instant of every Session in `step_gap_fixture_db`.
+const STEP_GAP_FIXTURE_START: &str = "2026-11-04T08:00:00";
+
+/// Uncached input tokens of a prompt too small to be compared.
+const BELOW_MINIMUM: u64 = 9_999;
+
+/// The prompt every `Shape` sends: twice the 10,000-token minimum.
+const PROMPT: u64 = 20_000;
+
+/// A database of invented Steps whose Step Gaps fall on and around the
+/// bounds of every bucket, across the four families and the groups that
+/// make the previous Step: sub-agents, compactions, prompts around the
+/// minimum, and a model of no family.
+fn step_gap_fixture_db(sandbox: &Sandbox) -> PathBuf {
+    let path = sandbox.home().join("step-gap-fixture.db");
+    let conn = create_usage_db(&path);
+    let main_agent = |session, model, rates| Group {
+        session,
+        agent: None,
+        model,
+        rates,
+    };
+    let claude = |session| main_agent(session, "claude-large", &LARGE);
+
+    // Step Gaps of 299, 300, 1,799, 1,800, 3,599 and 3,600 seconds, each the
+    // other way round from the one before: lost, kept, lost, kept, lost, kept.
+    insert_chain(
+        &conn,
+        &claude("g1"),
+        &[
+            lost(0),
+            lost(299),
+            kept(599),
+            lost(2_398),
+            kept(4_198),
+            lost(7_797),
+            kept(11_397),
+        ],
+    );
+    // 1-hour cache writes, with a Step Gap of over an hour.
+    insert_chain(
+        &conn,
+        &claude("g2"),
+        &[lost_1h(0), lost_1h(10), kept_1h(20), lost_1h(3_720)],
+    );
+    // Only the Step's own cache writes decide its family.
+    insert_chain(
+        &conn,
+        &claude("g3"),
+        &[lost(0), lost_1h(60), lost(120), kept_1h(180)],
+    );
+    // The previous Step is the one of the same agent: the sub-agent's Steps
+    // are 250 and 100 seconds from the main agent's, and 350 from their own.
+    // A compaction is never counted, but starts the next Step Gap. An empty
+    // agent id is the main agent.
+    let sub_agent = Group {
+        agent: Some("task-1"),
+        ..claude("g4")
+    };
+    insert_chain(
+        &conn,
+        &claude("g4"),
+        &[
+            lost(0),
+            lost(350),
+            lost(1_100).initiator("compaction"),
+            lost(1_130),
+        ],
+    );
+    insert_chain(&conn, &sub_agent, &[lost(100), kept(450)]);
+    insert_chain(
+        &conn,
+        &Group {
+            agent: Some(""),
+            ..claude("g4")
+        },
+        &[kept(1_160)],
+    );
+    // Prompts just under and at the minimum: only the last Step is counted.
+    insert_chain(
+        &conn,
+        &claude("g5"),
+        &[
+            uncached(0, BELOW_MINIMUM),
+            lost(60),
+            uncached(120, BELOW_MINIMUM),
+            uncached(180, 10_000),
+            uncached(240, 10_000),
+        ],
+    );
+    // A Step Gap of 299.999 seconds, then one of exactly 300.
+    insert_chain(
+        &conn,
+        &claude("g8"),
+        &[
+            lost(0),
+            kept(0).at_millis(299_999),
+            lost(0).at_millis(599_999),
+        ],
+    );
+    // Sixteen counted Steps with one Prefix Loss: 1/16 is 6.25%, a tie.
+    let mut chain = vec![lost(0), lost(60)];
+    chain.extend((2..=16).map(|step| kept(step * 60)));
+    chain.extend([lost(1_360), kept(1_760)]);
+    insert_chain(&conn, &main_agent("g6", "gpt-medium", &MEDIUM), &chain);
+    // Sixteen counted Steps with three Prefix Losses: 3/16 is 18.75%.
+    let mut chain = vec![lost(0)];
+    chain.extend((1..=16).map(|step| {
+        if [1, 5, 9].contains(&step) {
+            lost(step * 600)
+        } else {
+            kept(step * 600)
+        }
+    }));
+    chain.extend([lost(9_630), lost(9_660), kept(9_690), lost(16_890)]);
+    insert_chain(&conn, &main_agent("g7", "gemini-small", &SMALL), &chain);
+    // Counted by the rule, but a model of no family has no row.
+    insert_chain(
+        &conn,
+        &main_agent("g9", "invented-large-v2", &SMALL),
+        &[lost(0), lost(60), lost(120)],
+    );
+    path
+}
+
+/// The Steps of one Session, agent and model, whose previous Step is the one
+/// before it in the group.
+struct Group {
+    session: &'static str,
+    agent: Option<&'static str>,
+    model: &'static str,
+    rates: &'static Rates,
+}
+
+/// The tokens of a Step, all of them sending a prompt of `PROMPT` tokens
+/// except `Uncached`.
+enum Shape {
+    /// Reads nothing from the Prompt Cache.
+    Lost,
+    /// Reads almost the whole prompt.
+    Kept,
+    /// Like `Lost`, with the prompt written as 1-hour cache writes.
+    Lost1h,
+    /// Like `Kept`, with some 1-hour cache writes.
+    Kept1h,
+    /// A prompt of the given tokens, all uncached.
+    Uncached(u64),
+}
+
+impl Shape {
+    fn tokens(&self) -> Vec<(&'static str, u64)> {
+        match self {
+            Self::Lost => vec![("input", PROMPT), ("output", 100)],
+            Self::Kept => vec![("input", 100), ("cache_read", 19_900), ("output", 100)],
+            Self::Lost1h => vec![("input", 10), ("cache_write_1h", 19_990), ("output", 100)],
+            Self::Kept1h => vec![
+                ("input", 100),
+                ("cache_read", 19_800),
+                ("cache_write_1h", 100),
+                ("output", 100),
+            ],
+            Self::Uncached(tokens) => vec![("input", *tokens), ("output", 100)],
+        }
+    }
+}
+
+/// A Step recorded `at_ms` after `STEP_GAP_FIXTURE_START`.
+struct Timed {
+    at_ms: u64,
+    initiator: &'static str,
+    shape: Shape,
+}
+
+impl Timed {
+    fn new(at_secs: u64, shape: Shape) -> Self {
+        Self {
+            at_ms: at_secs * 1_000,
+            initiator: "agent",
+            shape,
+        }
+    }
+
+    fn at_millis(self, at_ms: u64) -> Self {
+        Self { at_ms, ..self }
+    }
+
+    fn initiator(self, initiator: &'static str) -> Self {
+        Self { initiator, ..self }
+    }
+}
+
+fn lost(at_secs: u64) -> Timed {
+    Timed::new(at_secs, Shape::Lost)
+}
+
+fn kept(at_secs: u64) -> Timed {
+    Timed::new(at_secs, Shape::Kept)
+}
+
+fn lost_1h(at_secs: u64) -> Timed {
+    Timed::new(at_secs, Shape::Lost1h)
+}
+
+fn kept_1h(at_secs: u64) -> Timed {
+    Timed::new(at_secs, Shape::Kept1h)
+}
+
+fn uncached(at_secs: u64, tokens: u64) -> Timed {
+    Timed::new(at_secs, Shape::Uncached(tokens))
+}
+
+fn insert_chain(conn: &Connection, group: &Group, steps: &[Timed]) {
+    for timed in steps {
+        let created_at: String = conn
+            .query_row(
+                "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, ?2)",
+                (
+                    STEP_GAP_FIXTURE_START,
+                    format!(
+                        "+{}.{:03} seconds",
+                        timed.at_ms / 1_000,
+                        timed.at_ms % 1_000
+                    ),
+                ),
+                |row| row.get(0),
+            )
+            .unwrap();
+        Step {
+            created_at: &created_at,
+            session: group.session,
+            agent: group.agent,
+            model: group.model,
+            initiator: timed.initiator,
+            total: None,
+            tokens: group.rates.tokens(&timed.shape.tokens()),
+        }
+        .insert(conn);
+    }
+}
+
+/// The third section of `report`: from its title to the end.
+fn step_gap_section(report: &str) -> &str {
+    &report[report.find("=== 3.").expect("a third section")..]
+}
+
 /// What `report --days 0` prints for a fresh `fixture_db`, run with `args`,
 /// once it succeeded.
 fn report_of_fixture(sandbox: &Sandbox, args: &[&str]) -> String {
-    let db = fixture_db(sandbox);
+    report_of(sandbox, &fixture_db(sandbox), args)
+}
+
+/// What `report --days 0` prints for the database `db`, run with `args`,
+/// once it succeeded.
+fn report_of(sandbox: &Sandbox, db: &Path, args: &[&str]) -> String {
     let mut command = vec!["report", "--days", "0"];
     command.extend_from_slice(args);
     command.extend(["--db", db.to_str().unwrap()]);
@@ -512,8 +800,8 @@ fn create_usage_db(path: &Path) -> Connection {
 
 /// One invented Step: its token details list `(tokenType, tokenCount,
 /// costPerBatch)` per million tokens.
-struct Step {
-    created_at: &'static str,
+struct Step<'a> {
+    created_at: &'a str,
     session: &'static str,
     agent: Option<&'static str>,
     model: &'static str,
@@ -522,7 +810,7 @@ struct Step {
     tokens: Vec<(&'static str, u64, u64)>,
 }
 
-impl Step {
+impl Step<'_> {
     fn insert(&self, conn: &Connection) {
         let details: Vec<serde_json::Value> = self
             .tokens
