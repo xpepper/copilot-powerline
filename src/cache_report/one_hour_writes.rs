@@ -1,7 +1,7 @@
 //! The Cache Cost Report's Sessions with 1-hour cache writes: which Steps
 //! wrote them, with which models, and what they cost.
 
-use super::by_session::{cut, repo, summary};
+use super::columns::{cut, repo, summary};
 use super::steps::PricedStep;
 use super::{SessionGroups, thousands};
 use crate::db::SessionRow;
