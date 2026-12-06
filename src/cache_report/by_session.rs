@@ -105,6 +105,12 @@ pub fn render(sessions: &[SessionFigures], top: usize, rows: &[SessionRow]) -> S
     table
 }
 
+/// The Session `session_id`, followed by its repository in parentheses and
+/// its summary, from its `sessions` row `row`.
+pub(super) fn describe(session_id: &str, row: Option<&SessionRow>) -> String {
+    format!("{session_id} ({}): {}", repo(row), summary(row))
+}
+
 /// The model with the most Steps, of models with as many the first to
 /// appear, followed by `+K` when the Session used K other models.
 fn model_label(models: &[(String, u64)]) -> String {

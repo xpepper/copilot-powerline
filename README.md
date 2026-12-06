@@ -103,7 +103,7 @@ Inspired by [`claude-powerline`](https://github.com/Owloops/claude-powerline).
 - **Branch Size** *(optional)*: Shows how big the current branch is compared with the remote default branch, plus the changes not committed yet (e.g. `+420 -80 · 12 files vs main · +35 -2 uncommitted`), so a pull request built over several sessions does not grow too big to review unnoticed. Measured with `git` in the background. Opt in by adding `branch_size` to `segments`.
 - **Active Model** *(optional)*: Shows the model in use and, with `auto`, which model the router picked (e.g. `Auto → Claude Opus 4.5`). Opt in by adding `model` to `segments`.
 - **Fusion Routing** *(optional)*: Shows Fusion's execution pattern, observed models and roles, handoffs, and completion state. Opt in by adding `fusion` to `segments`.
-- **Cache Cost Report**: `copilot-powerline report` looks back over past sessions, shows per model what prompt caching saved and what its Prefix Losses cost, lists the most expensive sessions, and shows how often a Prefix Loss follows a short or a long Step Gap (see [Cache Cost Report](#cache-cost-report)).
+- **Cache Cost Report**: `copilot-powerline report` looks back over past sessions, shows per model what prompt caching saved and what its Prefix Losses cost, lists the most expensive sessions, and shows how often a Prefix Loss follows a short or a long Step Gap. It can also walk through one session step by step (see [Cache Cost Report](#cache-cost-report)).
 - **Compact Mode**: Switch to a shorter segment list and back with `copilot-powerline --toggle`, without restarting Copilot (see [Compact mode](#compact-mode)).
 - **Configurable AIC Display**: Toggle whether AI Credits (`... AIC`) appear alongside dollar amounts.
 - **Multiple Styles & Icon Sets**: Choose from `minimal`, `powerline`, `capsule`, or `plain`, with `nerd`, `emoji`, or `plain` icons.
@@ -317,6 +317,10 @@ copilot-powerline report --days 0 --db /path/to/session-store.db
 # List the 10 most expensive sessions instead of 15
 copilot-powerline report --top 10
 
+# Walk through one session step by step, or list every one of its steps
+copilot-powerline report --session 7c1e9b42
+copilot-powerline report --session 7c1e9b42 --all-steps
+
 # Show all options, or the installed version
 copilot-powerline --help
 copilot-powerline --version
@@ -377,6 +381,28 @@ The third table shows how often a Prefix Loss follows a short or a long Step Gap
 - **Family**: `Claude 5m` and `Claude 1h` for models whose name contains `claude` (`1h` when that step wrote 1-hour cache tokens), `OpenAI` for names that contain `gpt`, and `Gemini` for names that contain `gemini`. Steps of other models are left out.
 - **Step Gap**: `0-5m` (under 5 minutes), `5-30m` (under 30 minutes), `30-60m` (under an hour) and `>60m`.
 - **Cell**: the share of the counted steps that were Prefix Losses, then the number of Prefix Losses and of counted steps (`83.3% (5/6)`). A cell is `-` when no step was counted. A step is counted when it follows an earlier step of the same agent on the same model, is not a compaction, and both prompts held at least 10,000 tokens. A step with no readable time, or that follows one, has no Step Gap and is not counted. Whether it read less than half of the previous prompt from the cache decides if it is also a Prefix Loss.
+
+#### One session, step by step
+
+`copilot-powerline report --session PREFIX` walks through the one session whose id starts with `PREFIX`, such as a value from the first column of the second table. It ignores `--days` and `--top`. When the prefix matches more than one session, it lists them with their repository and summary, and exits with status 2. When it matches none, it says so. It prints the window line and the breakdown by model of that session, then its steps:
+
+```text
+=== STEP-BY-STEP BREAKDOWN ===
+
+Session 7c1e9b42-5d3a-4f0e-9b1c-2a7e8d4f6c10 (octocat/invented-app): Add payment retries and their tests
+Actual=$7.10 | NoCache=$22.30 | Saved=$15.20 | Losses=2 | Loss=$0.85
+  #  1 09:14:02Z | gap   start | claude-sonnet-4.6  | prompt= 31,870 rd=      0 wr= 29,950 in= 1,920 out=  612 | $0.131
+  # 58 10:02:47Z | gap   12.4m | claude-sonnet-4.6  | prompt= 88,204 rd=  2,100 wr= 85,990 in=   114 out=  930 | $0.344 << LOSS
+  # 97 10:31:15Z | gap    0.4m | claude-sonnet-4.6  | prompt=121,560 rd=119,800 wr=  1,640 in=   120 out=3,980 | $0.403
+```
+
+- The first line names the session, its repository and its summary. The second line holds the same totals as the TOTAL row of the first table.
+- Each step line shows the step's position in the session, counting the steps of sub-agents too, and the time Copilot recorded it, in UTC.
+- **gap**: the Step Gap in minutes. It is `start` on the first step of an agent on a model, and `?` when a time is unreadable.
+- **prompt**, **rd**, **wr**, **in** and **out**: the prompt tokens, then the tokens read from the cache, written to it (5-minute and 1-hour writes together), sent uncached, and generated as output.
+- The line ends with what the step was billed, and `<< LOSS` when the step is a Prefix Loss.
+
+Without `--all-steps`, the list holds only the first step, every Prefix Loss, every step after a Step Gap of 5 minutes or more, and every step billed $0.40 or more.
 
 ---
 

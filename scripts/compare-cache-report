@@ -5,6 +5,7 @@
 #
 #   scripts/compare-cache-report [--days N] [--top N] [--db PATH] [--bin PATH]
 #   scripts/compare-cache-report --fixture [--top N] [--bin PATH]
+#   scripts/compare-cache-report --session PREFIX [--db PATH | --fixture] [--bin PATH]
 #
 # Without --db it reads the real ~/.copilot/session-store.db. Both tools open
 # it read-only, and this script never copies it. It never prints the Repo or
@@ -13,6 +14,15 @@
 # With --fixture it compares the invented databases of tests/report_wiring.rs
 # instead, over all history. `cargo test ... export_fixture_dbs` copies them
 # out of the test's throwaway HOME first.
+#
+# With --session it compares the drill-down of the one Session whose id
+# starts with PREFIX, twice: as the tools print it, then with every Step
+# (--all-turns for the reference, --all-steps for the report). It compares
+# the window line, section 1, the Session's id, its totals and every Step
+# line. With --fixture, it skips the databases where neither tool finds the
+# prefix. On the real database, take a prefix that matches one Session only:
+# the report lists the Sessions an ambiguous prefix matches, with their Repo
+# and Summary, and this script does not show that list.
 #
 # It builds the debug binary unless --bin names one. If the report lacks a
 # section that the source has, the binary may be stale (cargo can reuse an old
@@ -33,6 +43,7 @@ usage() {
   cat >&2 <<'USAGE'
 usage: scripts/compare-cache-report [--days N] [--top N] [--db PATH] [--bin PATH]
        scripts/compare-cache-report --fixture [--top N] [--bin PATH]
+       scripts/compare-cache-report --session PREFIX [--db PATH | --fixture] [--bin PATH]
 USAGE
   exit 2
 }
@@ -50,6 +61,7 @@ days=""
 top=""
 db=""
 bin=""
+session=""
 fixture=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -58,7 +70,7 @@ while [ $# -gt 0 ]; do
       shift
       continue
       ;;
-    --days | --top | --db | --bin) ;;
+    --days | --top | --db | --bin | --session) ;;
     *) usage_error "unknown argument: $1" ;;
   esac
   [ $# -ge 2 ] || usage_error "$1 needs a value"
@@ -67,14 +79,18 @@ while [ $# -gt 0 ]; do
     --top) number_or_usage "$2"; top="$2" ;;
     --db) db="$2" ;;
     --bin) bin="$2" ;;
+    --session) session="$2" ;;
   esac
   shift 2
 done
 
+if [ -n "$session" ] && { [ -n "$days" ] || [ -n "$top" ]; }; then
+  usage_error "--session compares one Session, so it takes no --days or --top"
+fi
 if [ "$fixture" -eq 1 ]; then
   [ -z "$db" ] || usage_error "--fixture and --db cannot be combined"
   [ -z "$days" ] || usage_error "--fixture always compares all history, so it takes no --days"
-  days=0
+  [ -n "$session" ] || days=0
 else
   db="${db:-$HOME/.copilot/session-store.db}"
   if [ ! -f "$db" ]; then
@@ -91,26 +107,65 @@ if [ -z "$bin" ]; then
   bin="$root/target/debug/copilot-powerline"
 fi
 
+# The exit status of `compare` when neither tool finds the --session prefix.
+NO_SESSION=3
+
 # Runs both tools, back to back, on the database $1 and compares the output.
+# With --session, $2 is `all` to list every Step; $3 prefixes the OK line.
 compare() {
-  local flags=() status=0
+  local flags=() reference_flags=() report_flags=() status=0
+  if [ -n "$session" ]; then
+    flags+=(--session "$session")
+    [ "${2:-}" != all ] || { reference_flags+=(--all-turns); report_flags+=(--all-steps); }
+  fi
   [ -z "$days" ] || flags+=(--days "$days")
   [ -z "$top" ] || flags+=(--top "$top")
-  flags+=(--db "$1")
+  reference_flags=("${flags[@]}" ${reference_flags[@]+"${reference_flags[@]}"} --db "$1")
+  report_flags=("${flags[@]}" ${report_flags[@]+"${report_flags[@]}"} --db "$1")
 
-  uv run --script "$reference" "${flags[@]}" >"$work/reference.out" 2>"$work/reference.err" || status=$?
+  uv run --script "$reference" "${reference_flags[@]}" >"$work/reference.out" 2>"$work/reference.err" || status=$?
   if [ "$status" -ne 0 ]; then
     echo "the reference script failed (exit $status):" >&2
     cat "$work/reference.err" >&2
     return 1
   fi
-  "$bin" report "${flags[@]}" >"$work/report.out" 2>"$work/report.err" || status=$?
+  "$bin" report "${report_flags[@]}" >"$work/report.out" 2>"$work/report.err" || status=$?
+  if [ -n "$session" ] && [ "$status" -eq 2 ]; then
+    # Its stderr lists the Sessions that match, with their Repo and Summary.
+    echo "copilot-powerline report: the prefix matches more than one Session: give a longer one" >&2
+    return 1
+  fi
   if [ "$status" -ne 0 ]; then
     echo "copilot-powerline report failed (exit $status):" >&2
     cat "$work/report.err" >&2
     return 1
   fi
-  compare_tables "$work/reference.out" "$work/report.out" "${top:-15}"
+  if [ -n "$session" ] && no_rows "$work/reference.out" && no_rows "$work/report.out"; then
+    return "$NO_SESSION"
+  fi
+  compare_tables "$work/reference.out" "$work/report.out" "${top:-15}" "${session:+session}" "${3:-}"
+}
+
+# Whether the output $1 says that no Session matches the prefix.
+no_rows() {
+  [ "$(head -n 1 "$1")" = "No usage rows found for session prefix '$session'." ]
+}
+
+# Compares the drill-down of the --session prefix in the database $1, as the
+# tools print it and with every Step. $2, when given, names the database in
+# each result.
+compare_session() {
+  local variant status failed=0
+  for variant in listed all; do
+    status=0
+    compare "$1" "$variant" "${2:+$2, }$variant Steps: " || status=$?
+    if [ "$status" -eq "$NO_SESSION" ]; then
+      echo "${2:+$2: }no Session matches '$session'"
+      return "$NO_SESSION"
+    fi
+    [ "$status" -eq 0 ] || failed=1
+  done
+  return "$failed"
 }
 
 # Compares the two outputs: the window line, then every section in SECTIONS,
@@ -121,6 +176,8 @@ import re
 import sys
 
 reference_path, report_path, top = sys.argv[1], sys.argv[2], int(sys.argv[3])
+# "session" for the report of one Session, else empty; and what prefixes OK.
+session_mode, ok_label = sys.argv[4] == "session", sys.argv[5]
 
 # The sections that the report prints, by number: each one's title in the
 # reference and in the report, the headers that the report renames, and the
@@ -149,8 +206,22 @@ SECTIONS = {
     },
 }
 
+# The report of one Session prints section 1 only, then its drill-down.
+SESSION_SECTIONS = (1,)
+
+# The drill-down: its title, the totals that the report renames, and the
+# columns of a Step line.
+REFERENCE_DRILL_DOWN = "TURN-BY-TURN BREAKDOWN"
+DRILL_DOWN = "STEP-BY-STEP BREAKDOWN"
+TOTAL_RENAMES = {"0%-cache": "NoCache", "Misses": "Losses", "Extra miss cost": "Loss"}
+STEP_COLUMNS = ("time", "Step Gap", "model", "prompt", "rd", "wr", "in", "out", "cost")
+TOKEN_COLUMNS = STEP_COLUMNS[3:8]
+
 WINDOW = re.compile(r"^Report window: (.+?) \| ([\d,]+) (?:model calls|steps)$")
 SECTION = re.compile(r"^=== (\d+)\. (.*) ===$")
+DRILL_DOWN_TITLE = re.compile(r"^=== ([A-Z-]+ BREAKDOWN) ===$")
+STEP_LINE = re.compile(r"^  #\s*(\d+) (.*)$")
+TOKEN = re.compile(r"(\w+)=\s*(-?[\d,]+)")
 
 
 def read(path):
@@ -159,24 +230,118 @@ def read(path):
 
 
 def parse(text):
-    """The window (its text without the cutoff time, and the step count) and
-    the lines of each section by number."""
+    """The window (its text without the cutoff time, and the step count),
+    the lines of each section by number, and the drill-down: its title and
+    its lines that are not blank, or None."""
     window = None
     sections = {}
+    drill_down = None
     current = None
     for line in text.splitlines():
         window_line = WINDOW.match(line)
         section_line = SECTION.match(line)
+        drill_down_line = DRILL_DOWN_TITLE.match(line)
         if window_line and window is None:
             window = (re.sub(r" \(since [^)]*\)$", "", window_line.group(1)), window_line.group(2))
         elif section_line:
             current = {"title": section_line.group(2), "lines": []}
             sections[int(section_line.group(1))] = current
+        elif drill_down_line:
+            drill_down = current = {"title": drill_down_line.group(1), "lines": []}
         elif not line.strip():
-            current = None
+            if current is not drill_down:
+                current = None
         elif current is not None:
             current["lines"].append(line)
-    return window, sections
+    return window, sections, drill_down
+
+
+def step_cells(rest, reference):
+    """The cells of a Step line after its position, by column, or None when
+    the line does not have them all."""
+    cells = [cell.strip() for cell in rest.split("|")]
+    if len(cells) != 5 or not cells[1].startswith("gap "):
+        return None
+    tokens = dict(TOKEN.findall(cells[3]))
+    if tuple(tokens) != TOKEN_COLUMNS:
+        return None
+    cost = cells[4].replace("<< MISS", "<< LOSS") if reference else cells[4]
+    return dict(zip(STEP_COLUMNS, [cells[0], cells[1][4:].strip(), cells[2], *tokens.values(), cost]))
+
+
+def drill_down_parts(drill_down, who, reference, problems):
+    """The Session lines, the totals lines and the Step lines by position of
+    a drill-down. A line of none of these kinds is a problem."""
+    sessions, totals, steps = [], [], {}
+    for number, line in enumerate(drill_down["lines"], 1):
+        step_line = STEP_LINE.match(line)
+        cells = step_cells(step_line.group(2), reference) if step_line else None
+        if line.startswith("Session "):
+            sessions.append(line)
+        elif line.startswith("Actual="):
+            totals.append([cell.partition("=")[::2] for cell in line.split(" | ")])
+        elif cells is not None:
+            steps[int(step_line.group(1))] = cells
+        else:
+            problems.append(f"drill-down: line {number} of the {who} is not a Session, totals or Step line")
+    return sessions, totals, steps
+
+
+def compare_drill_down(reference, report, problems):
+    """Adds what differs in the drill-down to problems; returns what it
+    compared, or None."""
+    if reference is None:
+        problems.append(f"the reference has no {REFERENCE_DRILL_DOWN}")
+        return None
+    if report is None:
+        problems.append(
+            f"the report has no {DRILL_DOWN}; a stale binary can cause this: "
+            "run cargo clean -p copilot-powerline, then compare again"
+        )
+        return None
+    if reference["title"] != REFERENCE_DRILL_DOWN:
+        problems.append(f"drill-down: the reference title is {reference['title']!r}, the script expects {REFERENCE_DRILL_DOWN!r}")
+    if report["title"] != DRILL_DOWN:
+        problems.append(f"drill-down: the report title is {report['title']!r}, the script expects {DRILL_DOWN!r}")
+    reference_sessions, reference_totals, reference_steps = drill_down_parts(reference, "reference", True, problems)
+    sessions, totals, steps = drill_down_parts(report, "report", False, problems)
+    if len(reference_sessions) > 1:
+        problems.append(f"the reference merged {len(reference_sessions)} Sessions that match the prefix: give a longer one")
+        return None
+    if len(reference_sessions) != 1 or len(sessions) != 1 or len(reference_totals) != 1 or len(totals) != 1:
+        problems.append(
+            f"drill-down: the reference names {len(reference_sessions)} Sessions with {len(reference_totals)} totals, "
+            f"the report {len(sessions)} with {len(totals)}; each should name one"
+        )
+        return None
+
+    reference_id, _, reference_rest = reference_sessions[0][len("Session "):].partition(" ")
+    session_id, _, rest = sessions[0][len("Session "):].partition(" ")
+    if reference_id != session_id:
+        problems.append(f"drill-down, Session: reference {reference_id}, report {session_id}")
+    elif reference_rest != rest:
+        problems.append(f"drill-down, Session {reference_id}: the repo or the summary differs (values not shown)")
+
+    expected_keys = [TOTAL_RENAMES.get(key, key) for key, _ in reference_totals[0]]
+    keys = [key for key, _ in totals[0]]
+    if expected_keys != keys:
+        problems.append(f"drill-down totals: expected {', '.join(expected_keys)}; the report has {', '.join(keys)}")
+    else:
+        for key, (_, want), (_, got) in zip(keys, reference_totals[0], totals[0]):
+            if want != got:
+                problems.append(f"drill-down totals, {key}: reference {want}, report {got}")
+
+    if list(reference_steps) != list(steps):
+        listed = lambda positions: f"Steps {', '.join(map(str, positions))}" if positions else "no Step"
+        problems.append(f"drill-down: the reference lists {listed(list(reference_steps))}, the report lists {listed(list(steps))}")
+        return None
+    for position, want_cells in reference_steps.items():
+        for column in STEP_COLUMNS:
+            if want_cells[column] != steps[position][column]:
+                problems.append(
+                    f"drill-down, Step #{position}, column {column}: reference {want_cells[column]}, report {steps[position][column]}"
+                )
+    return f"drill-down: Session, {len(keys)} totals, {len(steps)} Steps x {len(STEP_COLUMNS)} columns"
 
 
 def table(lines):
@@ -227,8 +392,8 @@ def compare_section(number, spec, reference, report, problems):
 
 
 def main():
-    reference_window, reference_sections = parse(read(reference_path))
-    report_window, report_sections = parse(read(report_path))
+    reference_window, reference_sections, reference_drill_down = parse(read(reference_path))
+    report_window, report_sections, report_drill_down = parse(read(report_path))
     if reference_window is None:
         sys.exit("nothing to compare: the reference output has no window line (it is empty, or no rows are in the window)")
     if report_window is None:
@@ -240,8 +405,10 @@ def main():
     if reference_window[1] != report_window[1]:
         problems.append(f"steps in the window: reference {reference_window[1]}, report {report_window[1]}")
 
+    expected_sections = SESSION_SECTIONS if session_mode else tuple(SECTIONS)
     compared = []
-    for number, spec in SECTIONS.items():
+    for number in expected_sections:
+        spec = SECTIONS[number]
         reference, report = reference_sections.get(number), report_sections.get(number)
         if reference is None:
             problems.append(f"the reference has no section {number} ({spec['reference_title']})")
@@ -258,10 +425,19 @@ def main():
     for number, report in report_sections.items():
         if number not in SECTIONS:
             problems.append(f"the report has section {number} ({report['title']}), which the script does not compare: add it to SECTIONS")
+        elif number not in expected_sections:
+            problems.append(f"the report of a Session prints section {number} ({report['title']}), which it should not")
+
+    if session_mode:
+        drill_down = compare_drill_down(reference_drill_down, report_drill_down, problems)
+        if drill_down:
+            compared.append(drill_down)
+    elif report_drill_down is not None:
+        problems.append(f"the report prints a {report_drill_down['title']} without --session")
     notes = [
         f"not compared: section {number} ({reference['title']})"
         for number, reference in reference_sections.items()
-        if number not in SECTIONS and number not in report_sections
+        if number not in expected_sections and number not in report_sections
     ]
 
     if problems:
@@ -271,7 +447,7 @@ def main():
         for note in notes:
             print(f"  {note}", file=sys.stderr)
         sys.exit(1)
-    print(f"OK: {report_window[1]} steps ({report_window[0]})")
+    print(f"{ok_label}OK: {report_window[1]} steps ({report_window[0]})")
     for line in compared + notes:
         print(f"  {line}")
 
@@ -281,8 +457,14 @@ PYTHON
 }
 
 if [ "$fixture" -eq 0 ]; then
-  compare "$db"
-  exit
+  if [ -z "$session" ]; then
+    compare "$db"
+    exit
+  fi
+  status=0
+  compare_session "$db" || status=$?
+  [ "$status" -ne "$NO_SESSION" ] || exit 1
+  exit "$status"
 fi
 
 export_dir="$work/fixtures"
@@ -300,12 +482,23 @@ if [ ! -e "${fixtures[0]}" ]; then
 fi
 
 failed=0
+matched=0
 for fixture_db in "${fixtures[@]}"; do
-  if compare "$fixture_db"; then
-    echo "fixture $(basename "$fixture_db"): OK"
+  name="fixture $(basename "$fixture_db")"
+  if [ -n "$session" ]; then
+    status=0
+    compare_session "$fixture_db" "$name" || status=$?
+    [ "$status" -eq "$NO_SESSION" ] || matched=1
+    [ "$status" -eq 0 ] || [ "$status" -eq "$NO_SESSION" ] || { echo "$name: DIFFERENT"; failed=1; }
+  elif compare "$fixture_db"; then
+    echo "$name: OK"
   else
-    echo "fixture $(basename "$fixture_db"): DIFFERENT"
+    echo "$name: DIFFERENT"
     failed=1
   fi
 done
+if [ -n "$session" ] && [ "$matched" -eq 0 ]; then
+  echo "no fixture database has a Session that matches '$session'" >&2
+  exit 1
+fi
 exit "$failed"

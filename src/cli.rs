@@ -81,6 +81,17 @@ pub struct ReportArgs {
     #[arg(long, value_name = "N", default_value_t = 15)]
     pub top: usize,
 
+    /// Walk through the one Session whose id starts with PREFIX, Step by
+    /// Step, instead of the last N days (ignores --days and --top)
+    #[arg(long, value_name = "PREFIX")]
+    pub session: Option<String>,
+
+    /// With --session, list every Step, not only the first Step, the Prefix
+    /// Losses, and the Steps after a Step Gap of 5 minutes or more or that
+    /// cost $0.40 or more
+    #[arg(long, requires = "session")]
+    pub all_steps: bool,
+
     /// Copilot's session database, opened read-only [default: ~/.copilot/session-store.db]
     #[arg(long, value_name = "PATH")]
     pub db: Option<PathBuf>,

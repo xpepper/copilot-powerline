@@ -70,27 +70,45 @@ pub struct SessionRow {
 /// timestamp in the database's text form), or all of them without it, in the
 /// order they were recorded.
 pub fn read_usage_rows(db_path: &Path, since: Option<&str>) -> Result<Vec<UsageRow>, String> {
-    read_rows(
-        db_path,
+    read_usage_rows_where(db_path, "?1 IS NULL OR created_at >= ?1", since)
+}
+
+/// The usage rows with token details of the Sessions whose id starts with
+/// `prefix`, in the order they were recorded. The prefix is matched
+/// literally: `%` and `_` are not wildcards.
+pub fn read_session_usage_rows(db_path: &Path, prefix: &str) -> Result<Vec<UsageRow>, String> {
+    read_usage_rows_where(db_path, "substr(session_id, 1, length(?1)) = ?1", prefix)
+}
+
+/// The usage rows with token details that also match `filter`, an SQL
+/// condition on the one parameter `?1`, in the order they were recorded.
+fn read_usage_rows_where(
+    db_path: &Path,
+    filter: &str,
+    param: impl rusqlite::ToSql,
+) -> Result<Vec<UsageRow>, String> {
+    let query = format!(
         "
         SELECT session_id, agent_id, model, initiator, total_nano_aiu, token_details_json, created_at
         FROM assistant_usage_events
-        WHERE token_details_json IS NOT NULL AND (?1 IS NULL OR created_at >= ?1)
+        WHERE token_details_json IS NOT NULL AND ({filter})
         ORDER BY created_at ASC, id ASC
-    ",
-        [since],
-        |row| {
-            Ok(UsageRow {
-                session_id: row.get(0)?,
-                agent_id: row.get(1)?,
-                model: row.get(2)?,
-                initiator: row.get(3)?,
-                total_nano_aiu: row.get(4)?,
-                token_details_json: row.get(5)?,
-                created_at: row.get(6)?,
-            })
-        },
-    )
+    "
+    );
+    read_rows(db_path, &query, [param], usage_row)
+}
+
+/// A row of the query of `read_usage_rows_where`.
+fn usage_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UsageRow> {
+    Ok(UsageRow {
+        session_id: row.get(0)?,
+        agent_id: row.get(1)?,
+        model: row.get(2)?,
+        initiator: row.get(3)?,
+        total_nano_aiu: row.get(4)?,
+        token_details_json: row.get(5)?,
+        created_at: row.get(6)?,
+    })
 }
 
 /// The `sessions` rows.

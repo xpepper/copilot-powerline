@@ -251,11 +251,224 @@ test_a_flag_that_is_not_known_or_a_value_that_is_not_a_number_is_a_usage_error()
   assert_output_has 'usage:'
 }
 
+test_session_mode_compares_the_window_section_1_and_every_step_line() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_succeeds
+  assert_output_has "listed Steps: OK: 9 steps (session prefix '1a2b')"
+  assert_output_has "all Steps: OK: 9 steps (session prefix '1a2b')"
+  assert_output_has 'section 1: 3 rows x 12 columns'
+  assert_output_has 'drill-down: Session, 5 totals, 3 Steps x 9 columns'
+}
+
+test_session_mode_runs_both_tools_with_and_without_every_step() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output >"$work/report.txt"
+  touch "$work/some.db"
+
+  run_compare --session 1a2b --db "$work/some.db"
+  assert_succeeds
+  assert_calls "reference --session 1a2b --db $work/some.db
+report report --session 1a2b --db $work/some.db
+reference --session 1a2b --all-turns --db $work/some.db
+report report --session 1a2b --all-steps --db $work/some.db"
+}
+
+test_session_mode_fails_on_a_step_cell_that_differs() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | sed 's/rd=  1,000/rd=  1,001/' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'drill-down, Step #7, column rd: reference 1,000, report 1,001'
+}
+
+# shellcheck disable=SC2016 # the dollar signs are prices, not expansions
+test_session_mode_fails_on_a_prefix_loss_the_report_does_not_mark() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | sed 's/ << LOSS$//' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'drill-down, Step #7, column cost: reference $0.090 << LOSS, report $0.090'
+}
+
+test_session_mode_fails_on_a_step_gap_that_differs() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | sed 's/gap    5.0m/gap    5.1m/' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'drill-down, Step #4, column Step Gap: reference 5.0m, report 5.1m'
+}
+
+test_session_mode_fails_when_the_report_lists_other_steps() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | grep -v '^  #  4 ' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'drill-down: the reference lists Steps 1, 4, 7, the report lists Steps 1, 7'
+}
+
+test_session_mode_fails_when_the_drill_down_is_cut_from_the_report() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | awk '/^=== STEP-BY-STEP/ { skip = 1 } !skip' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'the report has no STEP-BY-STEP BREAKDOWN'
+  assert_output_has 'cargo clean -p copilot-powerline'
+}
+
+test_session_mode_fails_when_the_drill_down_has_no_step_line() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | grep -v '^  #' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'drill-down: the reference lists Steps 1, 4, 7, the report lists no Step'
+}
+
+# shellcheck disable=SC2016 # the dollar signs are prices, not expansions
+test_session_mode_fails_on_totals_that_differ() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | sed 's/Saved=\$0.22/Saved=$0.23/' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'drill-down totals, Saved: reference $0.22, report $0.23'
+}
+
+test_session_mode_fails_on_a_renamed_total_that_differs() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | sed 's/NoCache=/0%-cache=/' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'drill-down totals: expected Actual, NoCache, Saved, Losses, Loss; the report has Actual, 0%-cache, Saved, Losses, Loss'
+}
+
+test_session_mode_fails_on_a_repo_or_summary_that_differs_without_printing_them() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | sed 's/: fix the pipe bug/: fix the secret bug/' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'drill-down, Session 1a2b3c4d-0000: the repo or the summary differs (values not shown)'
+  assert_output_lacks 'secret'
+  assert_output_lacks 'pipe bug'
+}
+
+test_session_mode_fails_on_a_session_id_that_differs() {
+  reference_session_output >"$work/reference.txt"
+  report_session_output | sed 's/^Session 1a2b3c4d-0000/Session 1a2b3c4d-9999/' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'drill-down, Session: reference 1a2b3c4d-0000, report 1a2b3c4d-9999'
+}
+
+# shellcheck disable=SC2016 # the dollar signs are prices, not expansions
+test_session_mode_fails_when_the_reference_merged_several_sessions() {
+  { reference_session_output; printf '\nSession 1a2b9999 (acme/other): other\nActual=$0.01 | 0%%-cache=$0.01 | Saved=$0.00 | Misses=0 | Extra miss cost=$0.00\n'; } >"$work/reference.txt"
+  report_session_output >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'the reference merged 2 Sessions that match the prefix: give a longer one'
+  assert_output_lacks 'acme/other'
+}
+
+test_session_mode_fails_without_printing_the_sessions_of_an_ambiguous_prefix() {
+  reference_session_output >"$work/reference.txt"
+  : >"$work/report.txt"
+
+  REPORT_STATUS=2 REPORT_STDERR='  1a2b3c4d (acme/secrets): secret summary' run_compare --session 1a
+  assert_fails
+  assert_output_has 'the prefix matches more than one Session: give a longer one'
+  assert_output_lacks 'secret'
+}
+
+test_session_mode_fails_when_the_report_prints_another_section() {
+  reference_session_output >"$work/reference.txt"
+  { report_session_output; printf '\n=== 2. TOP 15 MOST EXPENSIVE SESSIONS ===\nSession | Steps\n'; } >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'the report of a Session prints section 2 (TOP 15 MOST EXPENSIVE SESSIONS)'
+}
+
+test_window_mode_fails_when_the_report_prints_a_drill_down() {
+  reference_output >"$work/reference.txt"
+  { report_output; printf '\n=== STEP-BY-STEP BREAKDOWN ===\n'; } >"$work/report.txt"
+
+  run_compare
+  assert_fails
+  assert_output_has 'the report prints a STEP-BY-STEP BREAKDOWN without --session'
+}
+
+test_session_mode_takes_no_window_or_top() {
+  run_compare --session 1a2b --days 7
+  assert_fails
+  assert_output_has '--session compares one Session, so it takes no --days or --top'
+
+  run_compare --session 1a2b --top 3
+  assert_fails
+  assert_output_has '--session compares one Session, so it takes no --days or --top'
+
+  run_compare --session
+  assert_fails
+  assert_output_has 'usage:'
+}
+
+test_fixture_session_mode_compares_the_databases_that_have_the_session() {
+  no_rows_output >"$work/reference.txt.one.db"
+  no_rows_output >"$work/report.txt.one.db"
+  reference_session_output >"$work/reference.txt"
+  report_session_output >"$work/report.txt"
+
+  run_compare --fixture --session 1a2b
+  assert_succeeds
+  assert_output_has "fixture one.db: no Session matches '1a2b'"
+  assert_output_has 'fixture two.db, listed Steps: OK'
+  assert_output_has 'fixture two.db, all Steps: OK'
+  assert_calls "cargo test --quiet --test report_wiring export_fixture_dbs -- --ignored
+reference --session 1a2b --db FIXTURES/one.db
+report report --session 1a2b --db FIXTURES/one.db
+reference --session 1a2b --db FIXTURES/two.db
+report report --session 1a2b --db FIXTURES/two.db
+reference --session 1a2b --all-turns --db FIXTURES/two.db
+report report --session 1a2b --all-steps --db FIXTURES/two.db"
+}
+
+test_fixture_session_mode_fails_when_no_database_has_the_session() {
+  no_rows_output >"$work/reference.txt"
+  no_rows_output >"$work/report.txt"
+
+  run_compare --fixture --session 1a2b
+  assert_fails
+  assert_output_has "no fixture database has a Session that matches '1a2b'"
+}
+
+test_session_mode_fails_when_only_one_tool_finds_the_session() {
+  reference_session_output >"$work/reference.txt"
+  no_rows_output >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_fails
+  assert_output_has 'report output has no window line'
+}
+
 # Helpers.
 
 # Runs the script with the stubs first on PATH. The reference and the report
-# print the files reference.txt and report.txt, then exit with
-# REFERENCE_STATUS and REPORT_STATUS. $output and $status keep the result.
+# print the files reference.txt and report.txt, or reference.txt.<db> and
+# report.txt.<db> when there is one for the database they were given, then
+# exit with REFERENCE_STATUS and REPORT_STATUS. The report also prints
+# REPORT_STDERR to stderr. $output and $status keep the result.
 run_compare() {
   local stubs="$work/stubs"
   mkdir -p "$stubs" "$work/tmp" "$work/profile/.copilot"
@@ -275,6 +488,7 @@ run_compare() {
       REPORT_FILE="$work/report.txt" \
       REFERENCE_STATUS="${REFERENCE_STATUS:-0}" \
       REPORT_STATUS="${REPORT_STATUS:-0}" \
+      REPORT_STDERR="${REPORT_STDERR:-}" \
       EXPORT_WRITES_NOTHING="${EXPORT_WRITES_NOTHING:-}" \
       bash "$script" --bin "$stubs/report" "$@" 2>&1
   )"
@@ -344,7 +558,8 @@ if [ "$1 $2" = "run --script" ]; then
   echo "$3" >"$REFERENCE_SCRIPT_LOG"
   shift 3
   echo "reference $*" >>"$CALL_LOG"
-  cat "$REFERENCE_FILE"
+  db="$(basename "${*: -1}")"
+  if [ -f "$REFERENCE_FILE.$db" ]; then cat "$REFERENCE_FILE.$db"; else cat "$REFERENCE_FILE"; fi
   exit "$REFERENCE_STATUS"
 fi
 shift
@@ -359,7 +574,9 @@ write_report_stub() {
   cat >"$1" <<'EOF'
 #!/usr/bin/env bash
 echo "report $*" >>"$CALL_LOG"
-cat "$REPORT_FILE"
+db="$(basename "${*: -1}")"
+if [ -f "$REPORT_FILE.$db" ]; then cat "$REPORT_FILE.$db"; else cat "$REPORT_FILE"; fi
+[ -z "$REPORT_STDERR" ] || echo "$REPORT_STDERR" >&2
 exit "$REPORT_STATUS"
 EOF
   chmod +x "$1"
@@ -439,10 +656,62 @@ Gemini     | -                    | -                     | -                   
 EOF
 }
 
+# What the reference script prints for `--session 1a2b`.
+reference_session_output() {
+  cat <<'EOF'
+Report window: session prefix '1a2b' | 9 model calls
+
+=== 1. BREAKDOWN BY MODEL ===
+Model                | Calls |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  0%Cache$ |   Saved$ | Misses |  Miss+$
+-------------------------------------------------------------------------------------------------------------------------------
+claude-opus-4.6      |     8 | 64.8% |    0.09 |    0.71 |    0.10 |    0.15 |     1.45 |      1.67 |     0.22 |      1 |    0.31
+gpt-5-mini           |     1 |  0.0% |    0.01 |    0.00 |    0.00 |    0.01 |     0.02 |      0.02 |     0.00 |      0 |    0.00
+-------------------------------------------------------------------------------------------------------------------------------
+TOTAL                |     9 | 62.3% |    0.10 |    0.71 |    0.10 |    0.16 |     1.47 |      1.69 |     0.22 |      1 |    0.31
+
+=== TURN-BY-TURN BREAKDOWN ===
+
+Session 1a2b3c4d-0000 (acme/widgets): fix the pipe bug
+Actual=$1.47 | 0%-cache=$1.69 | Saved=$0.22 | Misses=1 | Extra miss cost=$0.31
+  #  1 09:00:00Z | gap   start | claude-opus-4.6    | prompt= 32,000 rd=      0 wr= 30,000 in= 2,000 out=  500 | $0.210
+  #  4 09:06:00Z | gap    5.0m | claude-opus-4.6    | prompt= 33,100 rd= 33,000 wr=      0 in=   100 out=  300 | $0.025
+  #  7 09:12:00Z | gap    1.0m | claude-opus-4.6    | prompt= 41,200 rd=  1,000 wr= 40,000 in=   200 out=  300 | $0.090 << MISS
+EOF
+}
+
+# What `copilot-powerline report --session 1a2b` prints for the same rows.
+report_session_output() {
+  cat <<'EOF'
+Report window: session prefix '1a2b' | 9 steps
+
+=== 1. BREAKDOWN BY MODEL ===
+Model                | Steps |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
+-------------------------------------------------------------------------------------------------------------------------------
+claude-opus-4.6      |     8 | 64.8% |    0.09 |    0.71 |    0.10 |    0.15 |     1.45 |      1.67 |     0.22 |      1 |    0.31
+gpt-5-mini           |     1 |  0.0% |    0.01 |    0.00 |    0.00 |    0.01 |     0.02 |      0.02 |     0.00 |      0 |    0.00
+-------------------------------------------------------------------------------------------------------------------------------
+TOTAL                |     9 | 62.3% |    0.10 |    0.71 |    0.10 |    0.16 |     1.47 |      1.69 |     0.22 |      1 |    0.31
+
+=== STEP-BY-STEP BREAKDOWN ===
+
+Session 1a2b3c4d-0000 (acme/widgets): fix the pipe bug
+Actual=$1.47 | NoCache=$1.69 | Saved=$0.22 | Losses=1 | Loss=$0.31
+  #  1 09:00:00Z | gap   start | claude-opus-4.6    | prompt= 32,000 rd=      0 wr= 30,000 in= 2,000 out=  500 | $0.210
+  #  4 09:06:00Z | gap    5.0m | claude-opus-4.6    | prompt= 33,100 rd= 33,000 wr=      0 in=   100 out=  300 | $0.025
+  #  7 09:12:00Z | gap    1.0m | claude-opus-4.6    | prompt= 41,200 rd=  1,000 wr= 40,000 in=   200 out=  300 | $0.090 << LOSS
+EOF
+}
+
+# What both tools print when no Session matches the prefix.
+no_rows_output() {
+  echo "No usage rows found for session prefix '1a2b'."
+}
+
 run_tests() {
   local name
   for name in $(declare -F | awk '$3 ~ /^test_/ { print $3 }'); do
     current_test="$name"
+    rm -f "$work"/reference.txt.* "$work"/report.txt.*
     "$name"
   done
   echo "PASS: compare-cache-report"
