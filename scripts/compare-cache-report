@@ -240,8 +240,8 @@ TOKEN = re.compile(r"(\w+)=\s*(-?[\d,]+)")
 
 
 def counted(count, noun):
-    """The count followed by its noun, in the plural unless the count is 1:
-    "1 step", "1,234 steps"."""
+    """The count, a number or its text as printed ("1,234"), followed by its
+    noun, in the plural unless the count is 1: "1 step", "1,234 steps"."""
     return f"{count} {noun}" if str(count) == "1" else f"{count} {noun}s"
 
 

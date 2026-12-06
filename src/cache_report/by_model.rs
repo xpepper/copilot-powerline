@@ -146,6 +146,7 @@ mod tests {
         assert_eq!(result.total.prefix_loss_cost_usd, 0.75);
         assert_eq!(result.total.actual_usd, 5.0);
     }
+
     #[test]
     fn test_renders_a_row_per_model_and_a_total() {
         let table = render(&breakdown(&[
