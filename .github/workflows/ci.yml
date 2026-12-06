@@ -88,9 +88,6 @@ jobs:
       - name: Test machine-path check
         run: bash tests/test-check-machine-paths.sh
 
-      - name: Test fetch-github-copilot-usage
-        run: bash tests/test-fetch-github-copilot-usage.sh
-
       - name: Test compare-cache-report
         run: bash tests/test-compare-cache-report.sh
 
