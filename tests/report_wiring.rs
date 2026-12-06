@@ -69,7 +69,7 @@ fn test_report_reads_the_default_database() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(
-        stdout(&output).starts_with("Report window: all history | 1 steps\n"),
+        stdout(&output).starts_with("Report window: all history | 1 step\n"),
         "{}",
         stdout(&output)
     );
@@ -95,7 +95,7 @@ fn test_report_covers_the_last_30_days_by_default() {
     let first_line = stdout(&output).lines().next().unwrap().to_string();
     assert!(
         first_line.starts_with("Report window: last 30 days (since ")
-            && first_line.ends_with("Z) | 1 steps"),
+            && first_line.ends_with("Z) | 1 step"),
         "{first_line}"
     );
 }
@@ -272,7 +272,7 @@ fn test_report_of_a_session_matches_the_prefix_literally() {
 
         assert!(
             report.starts_with(&format!(
-                "Report window: session prefix '{prefix}' | 1 steps\n"
+                "Report window: session prefix '{prefix}' | 1 step\n"
             )),
             "{prefix}: {report}"
         );
