@@ -53,8 +53,8 @@ pub struct UsageRow {
     pub initiator: Option<String>,
     pub total_nano_aiu: Option<i64>,
     pub token_details_json: String,
-    /// `created_at`, or empty when the row has none.
-    pub created_at: String,
+    /// `created_at`, when the row has one.
+    pub created_at: Option<String>,
 }
 
 /// One `sessions` row, as the Cache Cost Report reads it.
@@ -87,7 +87,7 @@ pub fn read_usage_rows(db_path: &Path, since: Option<&str>) -> Result<Vec<UsageR
                 initiator: row.get(3)?,
                 total_nano_aiu: row.get(4)?,
                 token_details_json: row.get(5)?,
-                created_at: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                created_at: row.get(6)?,
             })
         },
     )

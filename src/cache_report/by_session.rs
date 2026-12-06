@@ -12,9 +12,9 @@ use std::fmt::Write;
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionFigures {
     pub id: String,
-    /// When the Session's first Step in the window was recorded, or empty
+    /// When the Session's first Step in the window was recorded, or `None`
     /// when that Step has no time.
-    pub first_created_at: String,
+    pub first_created_at: Option<String>,
     /// Each model the Session used and how many Steps it took, in the order
     /// the models first appear.
     pub models: Vec<(String, u64)>,
@@ -88,7 +88,7 @@ pub fn render(sessions: &[SessionFigures], top: usize, table: &[SessionRow]) -> 
             text,
             "{:<8} | {:<10} | {:<22} | {:<18} | {:>5} | {:>4.1}% | {:>7.2} | {:>6.2} | {:>6.2} | {:>7.2} | {:>8.2} | {:>6} | {:>6.2} | {}",
             cut(&session.id, 8),
-            cut(&session.first_created_at, 10),
+            cut(session.first_created_at.as_deref().unwrap_or(""), 10),
             cut(repo(row), 22),
             cut(&model_label(&session.models), 18),
             totals.steps,
@@ -171,14 +171,17 @@ mod tests {
     #[test]
     fn test_sums_the_steps_of_each_session() {
         let sessions = breakdown(&[
-            step("s1", "2026-11-01T10:00:00.000Z", "a", 1.0),
-            step("s2", "2026-11-01T11:00:00.000Z", "a", 2.0),
-            step("s1", "2026-11-01T12:00:00.000Z", "b", 3.0),
-            step("s1", "2026-11-01T13:00:00.000Z", "a", 4.0),
+            step("s1", "a", 1.0),
+            at(step("s2", "a", 2.0), Some("2026-11-01T11:00:00.000Z")),
+            at(step("s1", "b", 3.0), Some("2026-11-01T12:00:00.000Z")),
+            at(step("s1", "a", 4.0), Some("2026-11-01T13:00:00.000Z")),
         ]);
 
         assert_eq!(ids(&sessions), ["s1", "s2"]);
-        assert_eq!(sessions[0].first_created_at, "2026-11-01T10:00:00.000Z");
+        assert_eq!(
+            sessions[0].first_created_at.as_deref(),
+            Some("2026-11-01T10:00:00.000Z")
+        );
         assert_eq!(
             sessions[0].models,
             [("a".to_string(), 2), ("b".to_string(), 1)]
@@ -205,9 +208,9 @@ mod tests {
     #[test]
     fn test_lists_sessions_by_actual_price_highest_first() {
         let sessions = breakdown(&[
-            step("cheap", AT, "m", 1.0),
-            step("dear", AT, "m", 9.0),
-            step("middle", AT, "m", 4.0),
+            step("cheap", "m", 1.0),
+            step("dear", "m", 9.0),
+            step("middle", "m", 4.0),
         ]);
 
         assert_eq!(ids(&sessions), ["dear", "middle", "cheap"]);
@@ -216,9 +219,9 @@ mod tests {
     #[test]
     fn test_sessions_of_equal_price_keep_the_order_they_first_appear() {
         let sessions = breakdown(&[
-            step("first", AT, "m", 1.0),
-            step("second", AT, "m", 1.0),
-            step("dear", AT, "m", 2.0),
+            step("first", "m", 1.0),
+            step("second", "m", 1.0),
+            step("dear", "m", 2.0),
         ]);
 
         assert_eq!(ids(&sessions), ["dear", "first", "second"]);
@@ -227,9 +230,9 @@ mod tests {
     #[test]
     fn test_lists_at_most_the_top_sessions_asked_for() {
         let sessions = breakdown(&[
-            step("cheap", AT, "m", 1.0),
-            step("dear", AT, "m", 9.0),
-            step("middle", AT, "m", 4.0),
+            step("cheap", "m", 1.0),
+            step("dear", "m", 9.0),
+            step("middle", "m", 4.0),
         ]);
 
         let two = render(&sessions, 2, &[]);
@@ -241,8 +244,8 @@ mod tests {
 
     #[test]
     fn test_the_session_column_shows_the_first_eight_characters_of_the_id() {
-        let long = breakdown(&[step("c3d4e5f6-0000-4000-8000-000000000003", AT, "m", 1.0)]);
-        let short = breakdown(&[step("s1", AT, "m", 1.0)]);
+        let long = breakdown(&[step("c3d4e5f6-0000-4000-8000-000000000003", "m", 1.0)]);
+        let short = breakdown(&[step("s1", "m", 1.0)]);
 
         assert_eq!(column(&render(&long, 15, &[]), SESSION), "c3d4e5f6");
         assert_eq!(column(&render(&short, 15, &[]), SESSION), "s1");
@@ -251,9 +254,9 @@ mod tests {
     #[test]
     fn test_the_date_is_the_day_of_the_sessions_first_step() {
         let sessions = breakdown(&[
-            step("s1", "2026-11-02T23:59:00.000Z", "a", 2.0),
-            step("s1", "2026-11-03T00:01:00.000Z", "a", 1.0),
-            step("s2", "", "a", 1.0),
+            at(step("s1", "a", 2.0), Some("2026-11-02T23:59:00.000Z")),
+            at(step("s1", "a", 1.0), Some("2026-11-03T00:01:00.000Z")),
+            at(step("s2", "a", 1.0), None),
         ]);
 
         let table = render(&sessions, 15, &[]);
@@ -373,10 +376,10 @@ mod tests {
             output_usd: 0.05,
             no_cache_usd: 10.0,
             prefix_loss_cost_usd: Some(0.12),
-            ..step("s1", AT, "claude-sonnet-4.6", 2.0)
+            ..step("s1", "claude-sonnet-4.6", 2.0)
         };
 
-        let table = render(&breakdown(&[lost, step("s2", AT, "gpt-5", 1.0)]), 15, &[]);
+        let table = render(&breakdown(&[lost, step("s2", "gpt-5", 1.0)]), 15, &[]);
 
         assert_eq!(
             table,
@@ -401,16 +404,22 @@ s2       | 2026-11-01 | unknown                | gpt-5              |     1 |  0
     const MODEL: usize = 3;
     const SUMMARY: usize = 13;
 
-    /// A Step of `model` in the Session `session`, recorded at `created_at`
-    /// and billed `actual_usd`, with no other figures.
-    fn step(session: &str, created_at: &str, model: &str, actual_usd: f64) -> PricedStep {
+    /// A Step of `model` in the Session `session`, recorded at `AT` and
+    /// billed `actual_usd`, with no other figures.
+    fn step(session: &str, model: &str, actual_usd: f64) -> PricedStep {
         PricedStep {
             session_id: session.to_string(),
-            created_at: created_at.to_string(),
+            created_at: Some(AT.to_string()),
             model: model.to_string(),
             actual_usd,
             ..PricedStep::default()
         }
+    }
+
+    /// The Step `step` recorded at `created_at` instead, or at no time.
+    fn at(mut step: PricedStep, created_at: Option<&str>) -> PricedStep {
+        step.created_at = created_at.map(str::to_string);
+        step
     }
 
     /// A `sessions` row.
@@ -437,14 +446,14 @@ s2       | 2026-11-01 | unknown                | gpt-5              |     1 |  0
     fn model_column(models: &[(&str, u64)]) -> String {
         let steps: Vec<PricedStep> = models
             .iter()
-            .flat_map(|&(model, count)| (0..count).map(move |_| step("s1", AT, model, 1.0)))
+            .flat_map(|&(model, count)| (0..count).map(move |_| step("s1", model, 1.0)))
             .collect();
         column(&render(&breakdown(&steps), 15, &[]), MODEL).to_string()
     }
 
     /// The table of the Session `s1`, billed $1, given the `sessions` rows.
     fn rendered(table: &[SessionRow]) -> String {
-        render(&breakdown(&[step("s1", AT, "m", 1.0)]), 15, table)
+        render(&breakdown(&[step("s1", "m", 1.0)]), 15, table)
     }
 
     /// Cell `index` of the table's last row, without its padding.

@@ -22,8 +22,8 @@ const COMPACTION: &str = "compaction";
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PricedStep {
     pub session_id: String,
-    /// `created_at`, or empty when the row has none.
-    pub created_at: String,
+    /// `created_at`, when the row has one.
+    pub created_at: Option<String>,
     pub model: String,
     /// `input`, `cache_read`, `cache_write` and `cache_write_1h` tokens.
     pub prompt_tokens: i64,
@@ -528,7 +528,7 @@ mod tests {
                 initiator: Some("user".to_string()),
                 total_nano_aiu: None,
                 token_details_json: "[]".to_string(),
-                created_at: String::new(),
+                created_at: None,
             },
         }
     }
