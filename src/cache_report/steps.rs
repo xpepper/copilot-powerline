@@ -564,13 +564,13 @@ mod tests {
     }
 
     fn rate_of(token_type: &str) -> i64 {
-        match TokenType::parse(token_type) {
-            Some(TokenType::Input) => INPUT_RATE,
-            Some(TokenType::CacheRead) => CACHE_READ_RATE,
-            Some(TokenType::CacheWrite) => CACHE_WRITE_RATE,
-            Some(TokenType::CacheWrite1h) => CACHE_WRITE_1H_RATE,
-            Some(TokenType::Output) => OUTPUT_RATE,
-            None => 1,
+        match token_type {
+            "input" => INPUT_RATE,
+            "cache_read" => CACHE_READ_RATE,
+            "cache_write" => CACHE_WRITE_RATE,
+            "cache_write_1h" => CACHE_WRITE_1H_RATE,
+            "output" => OUTPUT_RATE,
+            _ => 1,
         }
     }
 
