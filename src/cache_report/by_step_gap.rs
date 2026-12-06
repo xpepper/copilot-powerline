@@ -4,16 +4,16 @@
 use super::steps::{PREFIX_LOSS_MIN_TOKENS, PricedStep};
 use std::fmt::Write;
 
-/// A provider family of models, as the table groups them.
+/// A Model Family, as the table groups models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Family {
+pub enum ModelFamily {
     Claude5m,
     Claude1h,
     OpenAi,
     Gemini,
 }
 
-impl Family {
+impl ModelFamily {
     /// The families in the order the table lists them, which is the order of
     /// their discriminants.
     const ALL: [Self; 4] = [Self::Claude5m, Self::Claude1h, Self::OpenAi, Self::Gemini];
@@ -94,15 +94,16 @@ fn bucket(step_gap_ms: i64) -> usize {
 /// bucket, shortest Step Gap first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Breakdown {
-    pub cells: [[Cell; BUCKETS]; Family::ALL.len()],
+    pub cells: [[Cell; BUCKETS]; ModelFamily::ALL.len()],
 }
 
 /// Counts the Steps that have a Step Gap, by the family of their model and
 /// the bucket of that Step Gap.
 pub fn breakdown(steps: &[PricedStep]) -> Breakdown {
-    let mut cells = [[Cell::default(); BUCKETS]; Family::ALL.len()];
+    let mut cells = [[Cell::default(); BUCKETS]; ModelFamily::ALL.len()];
     for step in steps {
-        let (Some(family), Some(step_gap_ms)) = (Family::of(step), step.counted_step_gap_ms) else {
+        let (Some(family), Some(step_gap_ms)) = (ModelFamily::of(step), step.counted_step_gap_ms)
+        else {
             continue;
         };
         let cell = &mut cells[family as usize][bucket(step_gap_ms)];
@@ -127,7 +128,7 @@ pub fn render(breakdown: &Breakdown) -> String {
         "=== 3. PREFIX LOSS RATE BY STEP GAP (PROMPTS OF >={}K TOKENS) ===\n{header}\n{rule}\n",
         PREFIX_LOSS_MIN_TOKENS / 1_000
     );
-    for (family, cells) in Family::ALL.iter().zip(&breakdown.cells) {
+    for (family, cells) in ModelFamily::ALL.iter().zip(&breakdown.cells) {
         let _ = writeln!(
             table,
             "{}",
@@ -167,7 +168,7 @@ mod tests {
             let result = breakdown(&[counted_step("claude-large", step_gap_ms, false)]);
 
             assert_eq!(
-                cell(&result, Family::Claude5m, bucket).counted,
+                cell(&result, ModelFamily::Claude5m, bucket).counted,
                 1,
                 "{step_gap_ms} ms"
             );
@@ -177,7 +178,7 @@ mod tests {
 
     #[test]
     fn test_the_families_are_listed_in_the_order_of_their_discriminants() {
-        for (index, family) in Family::ALL.into_iter().enumerate() {
+        for (index, family) in ModelFamily::ALL.into_iter().enumerate() {
             assert_eq!(family as usize, index, "{}", family.label());
         }
     }
@@ -186,7 +187,7 @@ mod tests {
     fn test_a_negative_step_gap_is_in_the_first_bucket() {
         let result = breakdown(&[counted_step("claude-large", -60_000, false)]);
 
-        assert_eq!(cell(&result, Family::Claude5m, 0).counted, 1);
+        assert_eq!(cell(&result, ModelFamily::Claude5m, 0).counted, 1);
     }
 
     #[test]
@@ -199,8 +200,8 @@ mod tests {
 
         let result = breakdown(&[with_1h, without]);
 
-        assert_eq!(cell(&result, Family::Claude1h, 0).counted, 1);
-        assert_eq!(cell(&result, Family::Claude5m, 0).counted, 1);
+        assert_eq!(cell(&result, ModelFamily::Claude1h, 0).counted, 1);
+        assert_eq!(cell(&result, ModelFamily::Claude5m, 0).counted, 1);
         assert_eq!(counted_in_all(&result), 2);
     }
 
@@ -211,8 +212,8 @@ mod tests {
             counted_step("invented-gemini-small", 0, false),
         ]);
 
-        assert_eq!(cell(&result, Family::OpenAi, 0).counted, 1);
-        assert_eq!(cell(&result, Family::Gemini, 0).counted, 1);
+        assert_eq!(cell(&result, ModelFamily::OpenAi, 0).counted, 1);
+        assert_eq!(cell(&result, ModelFamily::Gemini, 0).counted, 1);
         assert_eq!(counted_in_all(&result), 2);
     }
 
@@ -242,14 +243,14 @@ mod tests {
         let result = breakdown(&steps);
 
         assert_eq!(
-            cell(&result, Family::Gemini, 1),
+            cell(&result, ModelFamily::Gemini, 1),
             Cell {
                 losses: 2,
                 counted: 5
             }
         );
         assert_eq!(
-            cell(&result, Family::Gemini, 3),
+            cell(&result, ModelFamily::Gemini, 3),
             Cell {
                 losses: 1,
                 counted: 1
@@ -306,7 +307,7 @@ Gemini     | -                     | -                     | -                  
             .collect()
     }
 
-    fn cell(result: &Breakdown, family: Family, bucket: usize) -> Cell {
+    fn cell(result: &Breakdown, family: ModelFamily, bucket: usize) -> Cell {
         result.cells[family as usize][bucket]
     }
 

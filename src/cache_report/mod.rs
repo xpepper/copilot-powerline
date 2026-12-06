@@ -2,9 +2,9 @@
 //! over past Sessions in Copilot's database, by how they used the Prompt
 //! Cache.
 
-mod by_gap;
 mod by_model;
 mod by_session;
+mod by_step_gap;
 mod steps;
 
 use crate::db;
@@ -33,7 +33,7 @@ pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<Strin
         thousands(rows.len()),
         by_model::render(&by_model::breakdown(&steps)),
         by_session::render(&by_session::breakdown(&steps), top, &sessions),
-        by_gap::render(&by_gap::breakdown(&steps))
+        by_step_gap::render(&by_step_gap::breakdown(&steps))
     ))
 }
 
