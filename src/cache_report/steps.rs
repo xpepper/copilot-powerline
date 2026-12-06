@@ -19,8 +19,11 @@ pub const PREFIX_LOSS_MAX_READ_SHARE: f64 = 0.5;
 const COMPACTION: &str = "compaction";
 
 /// One Step's prices in USD and the tokens the report sums.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PricedStep {
+    pub session_id: String,
+    /// `created_at`, or empty when the row has none.
+    pub created_at: String,
     pub model: String,
     /// `input`, `cache_read`, `cache_write` and `cache_write_1h` tokens.
     pub prompt_tokens: i64,
@@ -213,6 +216,8 @@ impl TokenDetails {
             None => input_usd + cache_read_usd + cache_write_usd + cache_write_1h_usd + output_usd,
         };
         PricedStep {
+            session_id: row.session_id.clone(),
+            created_at: row.created_at.clone(),
             model: row.model.clone(),
             prompt_tokens: self.prompt_tokens(),
             cache_read_tokens: self.counts.cache_read,
@@ -523,6 +528,7 @@ mod tests {
                 initiator: Some("user".to_string()),
                 total_nano_aiu: None,
                 token_details_json: "[]".to_string(),
+                created_at: String::new(),
             },
         }
     }

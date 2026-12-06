@@ -41,7 +41,8 @@ impl Figures {
         self.no_cache_usd - self.actual_usd
     }
 
-    fn add(&mut self, other: &Self) {
+    /// Adds `other`'s figures to these.
+    pub fn add(&mut self, other: &Self) {
         self.steps += other.steps;
         self.prompt_tokens += other.prompt_tokens;
         self.cache_read_tokens += other.cache_read_tokens;
@@ -286,6 +287,7 @@ TOTAL                |     2 | 25.0% |    0.02 |    0.14 |    0.04 |    0.10 |  
             actual_usd,
             no_cache_usd: 10.0,
             prefix_loss_cost_usd,
+            ..PricedStep::default()
         }
     }
 
