@@ -131,11 +131,20 @@ fn main() {
             .db
             .or_else(db::default_db_path)
             .unwrap_or_else(|| PathBuf::from("session-store.db"));
-        match cache_report::run(&db_path, args.days, args.top, github::current_timestamp()) {
+        let report = match &args.session {
+            Some(prefix) => cache_report::run_session(&db_path, prefix, args.all_steps),
+            None => cache_report::run(&db_path, args.days, args.top, github::current_timestamp()),
+        };
+        match report {
             Ok(report) => print!("{report}"),
-            Err(message) => {
-                eprintln!("{message}");
-                std::process::exit(1);
+            Err(failure) => {
+                // A message that lists several lines ends with its own
+                // newline.
+                eprint!("{}", failure.message);
+                if !failure.message.ends_with('\n') {
+                    eprintln!();
+                }
+                std::process::exit(failure.exit_code);
             }
         }
         return;

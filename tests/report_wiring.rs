@@ -152,10 +152,146 @@ fn test_report_rejects_status_line_flags() {
     assert!(!sandbox.copilot_dir().join("powerline.toml").exists());
 }
 
-/// Not a test of the report: copies the two fixture databases into the
+#[test]
+fn test_report_of_a_session_lists_the_steps_worth_a_look() {
+    let sandbox = Sandbox::new();
+    let db = session_fixture_db(&sandbox);
+
+    let report = report_of(&sandbox, &db, &["--session", "d1"]);
+
+    assert_eq!(
+        report,
+        format!("{EXPECTED_SESSION_BY_MODEL}\n{EXPECTED_SESSION_STEPS}")
+    );
+}
+
+#[test]
+fn test_report_of_a_session_lists_every_step_when_asked_for_all() {
+    let sandbox = Sandbox::new();
+    let db = session_fixture_db(&sandbox);
+
+    let report = report_of(&sandbox, &db, &["--session", "d1", "--all-steps"]);
+
+    assert_eq!(
+        report,
+        format!("{EXPECTED_SESSION_BY_MODEL}\n{EXPECTED_SESSION_ALL_STEPS}")
+    );
+}
+
+#[test]
+fn test_report_of_a_session_ignores_the_days_and_the_top() {
+    let sandbox = Sandbox::new();
+    let db = session_fixture_db(&sandbox);
+
+    let output = sandbox.run(&[
+        "report",
+        "--days",
+        "1",
+        "--top",
+        "1",
+        "--session",
+        "d1",
+        "--db",
+        db.to_str().unwrap(),
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!("{EXPECTED_SESSION_BY_MODEL}\n{EXPECTED_SESSION_STEPS}")
+    );
+}
+
+#[test]
+fn test_report_of_an_ambiguous_session_prefix_lists_the_matches_and_exits_2() {
+    let sandbox = Sandbox::new();
+    let db = session_fixture_db(&sandbox);
+
+    let output = sandbox.run(&["report", "--session", "d", "--db", db.to_str().unwrap()]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "\
+Session prefix 'd' matches 2 Sessions; give a longer prefix:
+  d1-alpha (invented-org/drill-down): Invented drill-down summary
+  d2-beta (beta-dir): \n"
+    );
+}
+
+#[test]
+fn test_report_of_a_session_prefix_that_matches_nothing_says_so() {
+    let sandbox = Sandbox::new();
+    let db = session_fixture_db(&sandbox);
+
+    let report = report_of(&sandbox, &db, &["--session", "zz"]);
+
+    assert_eq!(report, "No usage rows found for session prefix 'zz'.\n");
+}
+
+#[test]
+fn test_report_of_a_session_matches_the_prefix_literally() {
+    let sandbox = Sandbox::new();
+    let db = sandbox.home().join("wildcards.db");
+    let conn = create_usage_db(&db);
+    for session in ["a%b-1", "a_c-2", "abc-3"] {
+        conn.execute(
+            "INSERT INTO assistant_usage_events (session_id, model, token_details_json, created_at)
+             VALUES (?1, 'm', ?2, '2026-11-01T10:00:00.000Z')",
+            (
+                session,
+                r#"[{"batchSize":1,"costPerBatch":1,"tokenCount":1,"tokenType":"input"}]"#,
+            ),
+        )
+        .unwrap();
+    }
+
+    for (prefix, session) in [("a%", "a%b-1"), ("a_", "a_c-2"), ("ab", "abc-3")] {
+        let report = report_of(&sandbox, &db, &["--session", prefix]);
+
+        assert!(
+            report.starts_with(&format!(
+                "Report window: session prefix '{prefix}' | 1 steps\n"
+            )),
+            "{prefix}: {report}"
+        );
+        assert!(
+            report.contains(&format!("\nSession {session} (unknown): \n")),
+            "{prefix}: {report}"
+        );
+    }
+}
+
+#[test]
+fn test_report_of_a_session_without_a_database_fails() {
+    let sandbox = Sandbox::new();
+
+    let output = sandbox.run(&["report", "--session", "d1"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).starts_with("Database not found: "),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn test_report_lists_all_steps_only_of_a_session() {
+    let sandbox = Sandbox::new();
+
+    let output = sandbox.run(&["report", "--all-steps"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).starts_with("error:"), "{}", stderr(&output));
+}
+
+/// Not a test of the report: copies the three fixture databases into the
 /// directory named by `COPILOT_POWERLINE_EXPORT_FIXTURES`, so that
 /// `scripts/compare-cache-report --fixture` can run the reference script on
-/// them. Skipped by `cargo test` unless asked for with `--ignored`.
+/// them. Skipped by `cargo test` unless asked for with `--ignored`. The
+/// Session of `session_fixture_db` to compare is `d1`.
 #[test]
 #[ignore = "run by scripts/compare-cache-report --fixture"]
 fn export_fixture_dbs() {
@@ -168,6 +304,7 @@ fn export_fixture_dbs() {
 
     std::fs::copy(fixture_db(&sandbox), dir.join("sessions.db")).unwrap();
     std::fs::copy(step_gap_fixture_db(&sandbox), dir.join("step-gaps.db")).unwrap();
+    std::fs::copy(session_fixture_db(&sandbox), dir.join("session.db")).unwrap();
 }
 
 // Helpers.
@@ -240,6 +377,54 @@ Claude 5m  |  66.7% (4/6)          |  60.0% (3/5)          |  50.0% (1/2)       
 Claude 1h  |  50.0% (2/4)          | -                     | -                     | 100.0% (1/1)
 OpenAI     |   6.2% (1/16)         |  50.0% (1/2)          | -                     | -
 Gemini     |  66.7% (2/3)          |  18.8% (3/16)         | -                     | 100.0% (1/1)
+";
+
+/// What the reference script `copilot_cache_report.py --session d1` prints
+/// for `session_fixture_db` up to its drill-down, in the glossary's words.
+const EXPECTED_SESSION_BY_MODEL: &str = "\
+Report window: session prefix 'd1' | 11 steps
+
+=== 1. BREAKDOWN BY MODEL ===
+Model                | Steps |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
+---------------------------------------------------------------------------------------------------------------------------------
+claude-large         |    10 | 64.8% |    0.09 |    0.71 |    0.10 |    0.15 |     1.45 |      1.67 |     0.22 |      1 |    0.31
+gpt-medium           |     1 |  0.0% |    0.01 |    0.00 |    0.00 |    0.01 |     0.02 |      0.02 |     0.00 |      0 |    0.00
+---------------------------------------------------------------------------------------------------------------------------------
+TOTAL                |    11 | 62.3% |    0.11 |    0.71 |    0.10 |    0.16 |     1.47 |      1.69 |     0.22 |      1 |    0.31
+";
+
+/// The reference script's drill-down for `--session d1`, in the glossary's
+/// words: STEP-BY-STEP for TURN-BY-TURN, `NoCache`, `Losses` and `Loss` for
+/// `0%-cache`, `Misses` and `Extra miss cost`, and `<< LOSS` for `<< MISS`.
+const EXPECTED_SESSION_STEPS: &str = "\
+=== STEP-BY-STEP BREAKDOWN ===
+
+Session d1-alpha (invented-org/drill-down): Invented drill-down summary
+Actual=$1.47 | NoCache=$1.69 | Saved=$0.22 | Losses=1 | Loss=$0.31
+  #  1 09:00:00Z | gap   start | claude-large       | prompt= 32,000 rd=      0 wr= 30,000 in= 2,000 out=  500 | $0.210
+  #  4 09:06:00Z | gap    5.0m | claude-large       | prompt= 33,100 rd= 33,000 wr=      0 in=   100 out=  300 | $0.025
+  #  6 09:11:30Z | gap   10.0m | claude-large       | prompt= 18,600 rd= 15,500 wr=  3,000 in=   100 out=  200 | $0.040
+  #  7 09:12:00Z | gap    1.0m | claude-large       | prompt= 41,200 rd=  1,000 wr= 40,000 in=   200 out=  300 | $0.090 << LOSS
+  #  8 09:12:30Z | gap    0.5m | claude-large       | prompt= 41,300 rd= 41,200 wr=      0 in=   100 out=  900 | $0.400
+";
+
+/// The same with `--all-turns`.
+const EXPECTED_SESSION_ALL_STEPS: &str = "\
+=== STEP-BY-STEP BREAKDOWN ===
+
+Session d1-alpha (invented-org/drill-down): Invented drill-down summary
+Actual=$1.47 | NoCache=$1.69 | Saved=$0.22 | Losses=1 | Loss=$0.31
+  #  1 09:00:00Z | gap   start | claude-large       | prompt= 32,000 rd=      0 wr= 30,000 in= 2,000 out=  500 | $0.210
+  #  2 09:01:00Z | gap    1.0m | claude-large       | prompt= 33,100 rd= 32,000 wr=  1,000 in=   100 out=  400 | $0.033
+  #  3 09:01:30Z | gap   start | claude-large       | prompt= 15,500 rd=      0 wr= 15,000 in=   500 out=  200 | $0.101
+  #  4 09:06:00Z | gap    5.0m | claude-large       | prompt= 33,100 rd= 33,000 wr=      0 in=   100 out=  300 | $0.025
+  #  5 09:10:59Z | gap    5.0m | claude-large       | prompt= 33,200 rd= 33,100 wr=      0 in=   100 out=  300 | $0.025
+  #  6 09:11:30Z | gap   10.0m | claude-large       | prompt= 18,600 rd= 15,500 wr=  3,000 in=   100 out=  200 | $0.040
+  #  7 09:12:00Z | gap    1.0m | claude-large       | prompt= 41,200 rd=  1,000 wr= 40,000 in=   200 out=  300 | $0.090 << LOSS
+  #  8 09:12:30Z | gap    0.5m | claude-large       | prompt= 41,300 rd= 41,200 wr=      0 in=   100 out=  900 | $0.400
+  #  9 09:13:00Z | gap    0.5m | claude-large       | prompt= 41,400 rd= 41,300 wr=      0 in=   100 out=  900 | $0.400
+  # 10 09:13:30Z | gap    0.5m | claude-large       | prompt= 15,000 rd=      0 wr=      0 in=15,000 out=2,000 | $0.125
+  # 11 09:14:00Z | gap   start | gpt-medium         | prompt= 12,000 rd=      0 wr=      0 in=12,000 out=  700 | $0.022
 ";
 
 /// Rates in nano AIU per million tokens, as Copilot records them.
@@ -762,6 +947,168 @@ fn insert_chain(conn: &Connection, group: &Group, steps: &[Timed]) {
         }
         .insert(conn);
     }
+}
+
+/// A database of two Sessions whose ids start with `d`. The Steps of the
+/// first, `d1-alpha`, each meet one rule of the Step-by-Step breakdown, or
+/// just miss it: the first Step, a Step Gap of exactly 5 minutes and one just
+/// under, a cost of exactly $0.40 and one just under, a Prefix Loss, and a
+/// sub-agent's Steps, which count in the Session's positions but form their
+/// own group. The second Session, `d2-beta`, is recorded in between.
+fn session_fixture_db(sandbox: &Sandbox) -> PathBuf {
+    let path = sandbox.home().join("session-fixture.db");
+    let conn = create_usage_db(&path);
+    conn.execute_batch(
+        "INSERT INTO sessions (id, cwd, repository, summary) VALUES
+            ('d1-alpha', NULL, 'invented-org/drill-down', 'Invented drill-down summary'),
+            ('d2-beta', '/invented/beta-dir', NULL, NULL);",
+    )
+    .unwrap();
+    let large = "claude-large";
+    let medium = "gpt-medium";
+    let d1 = |created_at, agent, model, initiator, total, tokens| Step {
+        created_at,
+        session: "d1-alpha",
+        agent,
+        model,
+        initiator,
+        total,
+        tokens,
+    };
+    let steps = [
+        // 1: the first Step.
+        d1(
+            "2026-11-02T09:00:00.000Z",
+            None,
+            large,
+            "user",
+            None,
+            LARGE.tokens(&[("input", 2_000), ("cache_write", 30_000), ("output", 500)]),
+        ),
+        // 2: a minute later, cheap, kept its prefix.
+        d1(
+            "2026-11-02T09:01:00.000Z",
+            None,
+            large,
+            "agent",
+            None,
+            LARGE.tokens(&[
+                ("input", 100),
+                ("cache_read", 32_000),
+                ("cache_write", 1_000),
+                ("output", 400),
+            ]),
+        ),
+        // 3: the sub-agent's first Step starts its group.
+        d1(
+            "2026-11-02T09:01:30.000Z",
+            Some("task-1"),
+            large,
+            "agent",
+            None,
+            LARGE.tokens(&[("input", 500), ("cache_write", 15_000), ("output", 200)]),
+        ),
+        // 4: a Step Gap of exactly 5 minutes after Step 2.
+        d1(
+            "2026-11-02T09:06:00.000Z",
+            None,
+            large,
+            "user",
+            None,
+            LARGE.tokens(&[("input", 100), ("cache_read", 33_000), ("output", 300)]),
+        ),
+        // 5: a Step Gap just under 5 minutes.
+        d1(
+            "2026-11-02T09:10:59.999Z",
+            None,
+            large,
+            "user",
+            None,
+            LARGE.tokens(&[("input", 100), ("cache_read", 33_100), ("output", 300)]),
+        ),
+        // 6: the sub-agent again, 10 minutes after its first Step, with
+        // both kinds of cache write.
+        d1(
+            "2026-11-02T09:11:30.000Z",
+            Some("task-1"),
+            large,
+            "agent",
+            None,
+            LARGE.tokens(&[
+                ("input", 100),
+                ("cache_read", 15_500),
+                ("cache_write", 1_000),
+                ("cache_write_1h", 2_000),
+                ("output", 200),
+            ]),
+        ),
+        // 7: a Prefix Loss, cheap and soon after Step 5.
+        d1(
+            "2026-11-02T09:12:00.000Z",
+            None,
+            large,
+            "user",
+            Some(9_000_000_000),
+            LARGE.tokens(&[
+                ("input", 200),
+                ("cache_read", 1_000),
+                ("cache_write_1h", 40_000),
+                ("output", 300),
+            ]),
+        ),
+        // 8: billed exactly $0.40.
+        d1(
+            "2026-11-02T09:12:30.000Z",
+            None,
+            large,
+            "agent",
+            Some(40_000_000_000),
+            LARGE.tokens(&[("input", 100), ("cache_read", 41_200), ("output", 900)]),
+        ),
+        // 9: billed just under $0.40.
+        d1(
+            "2026-11-02T09:13:00.000Z",
+            None,
+            large,
+            "agent",
+            Some(39_999_999_999),
+            LARGE.tokens(&[("input", 100), ("cache_read", 41_300), ("output", 900)]),
+        ),
+        // 10: a compaction sends a smaller prompt and is never a Prefix Loss.
+        d1(
+            "2026-11-02T09:13:30.000Z",
+            None,
+            large,
+            "compaction",
+            None,
+            LARGE.tokens(&[("input", 15_000), ("output", 2_000)]),
+        ),
+        // 11: the first Step on another model starts its group.
+        d1(
+            "2026-11-02T09:14:00.000Z",
+            None,
+            medium,
+            "user",
+            None,
+            MEDIUM.tokens(&[("input", 12_000), ("output", 700)]),
+        ),
+    ];
+    for step in &steps {
+        step.insert(&conn);
+    }
+    for created_at in ["2026-11-02T09:05:00.000Z", "2026-11-02T09:20:00.000Z"] {
+        Step {
+            created_at,
+            session: "d2-beta",
+            agent: None,
+            model: medium,
+            initiator: "user",
+            total: Some(70_000_000_000),
+            tokens: MEDIUM.tokens(&[("input", 20_000), ("output", 100)]),
+        }
+        .insert(&conn);
+    }
+    path
 }
 
 /// The third section of `report`: from its title to the end.

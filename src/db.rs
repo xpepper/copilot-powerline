@@ -79,18 +79,38 @@ pub fn read_usage_rows(db_path: &Path, since: Option<&str>) -> Result<Vec<UsageR
         ORDER BY created_at ASC, id ASC
     ",
         [since],
-        |row| {
-            Ok(UsageRow {
-                session_id: row.get(0)?,
-                agent_id: row.get(1)?,
-                model: row.get(2)?,
-                initiator: row.get(3)?,
-                total_nano_aiu: row.get(4)?,
-                token_details_json: row.get(5)?,
-                created_at: row.get(6)?,
-            })
-        },
+        usage_row,
     )
+}
+
+/// The usage rows with token details of the Sessions whose id starts with
+/// `prefix`, in the order they were recorded. The prefix is matched
+/// literally: `%` and `_` are not wildcards.
+pub fn read_session_usage_rows(db_path: &Path, prefix: &str) -> Result<Vec<UsageRow>, String> {
+    read_rows(
+        db_path,
+        "
+        SELECT session_id, agent_id, model, initiator, total_nano_aiu, token_details_json, created_at
+        FROM assistant_usage_events
+        WHERE token_details_json IS NOT NULL AND substr(session_id, 1, length(?1)) = ?1
+        ORDER BY created_at ASC, id ASC
+    ",
+        [prefix],
+        usage_row,
+    )
+}
+
+/// A row of the usage queries above, which select the same columns.
+fn usage_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UsageRow> {
+    Ok(UsageRow {
+        session_id: row.get(0)?,
+        agent_id: row.get(1)?,
+        model: row.get(2)?,
+        initiator: row.get(3)?,
+        total_nano_aiu: row.get(4)?,
+        token_details_json: row.get(5)?,
+        created_at: row.get(6)?,
+    })
 }
 
 /// The `sessions` rows.

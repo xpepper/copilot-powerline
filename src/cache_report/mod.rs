@@ -4,20 +4,40 @@
 
 mod by_model;
 mod by_session;
+mod by_step;
 mod by_step_gap;
 mod steps;
 
 use crate::db;
 use std::path::Path;
 
+/// Why the report was not printed, and the code to exit with.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub message: String,
+    pub exit_code: i32,
+}
+
+impl From<String> for Failure {
+    /// An error, which exits with 1.
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            exit_code: 1,
+        }
+    }
+}
+
+/// A session prefix that matches more than one Session exits with 2, as a
+/// usage error does.
+const AMBIGUOUS_SESSION_EXIT_CODE: i32 = 2;
+
 /// The report on the Steps of the last `days` days before `now_secs` (Unix
 /// seconds), or of all history when `days` is 0, read from the database at
 /// `db_path`. It lists the `top` most expensive Sessions. Returns the text to
 /// print, or the error to report.
-pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<String, String> {
-    if !db_path.exists() {
-        return Err(format!("Database not found: {}", db_path.display()));
-    }
+pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<String, Failure> {
+    check_exists(db_path)?;
     let window = Window::new(days, now_secs);
     let rows = db::read_usage_rows(db_path, window.since.as_deref())?;
     if rows.is_empty() {
@@ -35,6 +55,59 @@ pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<Strin
         by_session::render(&by_session::breakdown(&steps), top, &sessions),
         by_step_gap::render(&by_step_gap::breakdown(&steps))
     ))
+}
+
+/// The report on the one Session whose id starts with `prefix`, from the
+/// database at `db_path`: its breakdown by model, then its Steps, all of them
+/// with `all_steps`, else only those worth a look. Returns the text to print,
+/// or why it was not printed.
+pub fn run_session(db_path: &Path, prefix: &str, all_steps: bool) -> Result<String, Failure> {
+    check_exists(db_path)?;
+    let label = format!("session prefix '{prefix}'");
+    let rows = db::read_session_usage_rows(db_path, prefix)?;
+    let Some(first) = rows.first() else {
+        return Ok(format!("No usage rows found for {label}.\n"));
+    };
+    let session_id = first.session_id.as_str();
+    let sessions = db::read_sessions(db_path)?;
+    let mut matches: Vec<&str> = rows.iter().map(|row| row.session_id.as_str()).collect();
+    matches.sort_unstable();
+    matches.dedup();
+    if matches.len() > 1 {
+        return Err(ambiguous_prefix(prefix, &matches, &sessions));
+    }
+    let steps = steps::price_steps(&rows)?;
+    let row = sessions.iter().find(|row| row.id == session_id);
+    Ok(format!(
+        "Report window: {label} | {} steps\n\n{}\n{}",
+        thousands(rows.len()),
+        by_model::render(&by_model::breakdown(&steps)),
+        by_step::render(session_id, row, &by_step::breakdown(&steps, all_steps))
+    ))
+}
+
+fn check_exists(db_path: &Path) -> Result<(), Failure> {
+    if db_path.exists() {
+        return Ok(());
+    }
+    Err(format!("Database not found: {}", db_path.display()).into())
+}
+
+/// The failure of a `prefix` that matches each Session of `matches`: it
+/// lists them, with their repository and summary.
+fn ambiguous_prefix(prefix: &str, matches: &[&str], sessions: &[db::SessionRow]) -> Failure {
+    let mut message = format!(
+        "Session prefix '{prefix}' matches {} Sessions; give a longer prefix:\n",
+        matches.len()
+    );
+    for session_id in matches {
+        let row = sessions.iter().find(|row| row.id == *session_id);
+        message.push_str(&format!("  {}\n", by_session::describe(session_id, row)));
+    }
+    Failure {
+        message,
+        exit_code: AMBIGUOUS_SESSION_EXIT_CODE,
+    }
 }
 
 /// Which Steps the report covers.
@@ -60,10 +133,13 @@ impl Window {
     }
 }
 
-/// `count` with a comma between each group of three digits.
-fn thousands(count: usize) -> String {
-    let digits = count.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+/// The whole number `count` with a comma between each group of three
+/// digits, and its sign before them.
+fn thousands(count: impl std::fmt::Display) -> String {
+    let text = count.to_string();
+    let (sign, digits) = text.split_at(usize::from(text.starts_with('-')));
+    let mut grouped = String::with_capacity(text.len() + digits.len() / 3);
+    grouped.push_str(sign);
     for (index, digit) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index).is_multiple_of(3) {
             grouped.push(',');
@@ -103,9 +179,21 @@ mod tests {
     }
 
     #[test]
-    fn test_a_missing_database_is_an_error() {
-        let error = run(Path::new("/no/such/session-store.db"), 30, 15, 0).unwrap_err();
+    fn test_thousands_keeps_the_sign_of_a_negative_number_before_its_digits() {
+        assert_eq!(thousands(-1), "-1");
+        assert_eq!(thousands(-123), "-123");
+        assert_eq!(thousands(-1_234), "-1,234");
+        assert_eq!(thousands(-123_456), "-123,456");
+    }
 
-        assert_eq!(error, "Database not found: /no/such/session-store.db");
+    #[test]
+    fn test_a_missing_database_is_an_error() {
+        let failure = run(Path::new("/no/such/session-store.db"), 30, 15, 0).unwrap_err();
+
+        assert_eq!(
+            failure.message,
+            "Database not found: /no/such/session-store.db"
+        );
+        assert_eq!(failure.exit_code, 1);
     }
 }
