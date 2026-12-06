@@ -20,6 +20,7 @@ test_identical_tables_with_renamed_headers_match() {
   assert_output_has 'section 1: 3 rows x 12 columns'
   assert_output_has 'section 2: 2 rows x 14 columns'
   assert_output_has 'section 3: 4 rows x 5 columns'
+  assert_output_has 'section 4: 1 rows x 7 columns'
 }
 
 test_the_window_cutoff_time_is_ignored() {
@@ -30,13 +31,69 @@ test_the_window_cutoff_time_is_ignored() {
   assert_succeeds
 }
 
-test_a_section_the_report_lacks_is_listed_as_not_compared() {
-  reference_output >"$work/reference.txt"
+test_a_section_the_script_does_not_compare_is_listed_as_not_compared() {
+  { reference_output; printf '\n=== 5. SOMETHING ELSE ===\nA | B\n'; } >"$work/reference.txt"
   report_output >"$work/report.txt"
 
   run_compare
   assert_succeeds
-  assert_output_has 'not compared: section 4 (SESSIONS WITH cache_write_1h (2.0x WRITE RATE))'
+  assert_output_has 'not compared: section 5 (SOMETHING ELSE)'
+}
+
+test_one_hour_writes_absent_from_both_outputs_match() {
+  reference_output | without_section_4 >"$work/reference.txt"
+  report_output | without_section_4 >"$work/report.txt"
+
+  run_compare
+  assert_succeeds
+  assert_output_lacks 'section 4'
+}
+
+test_one_hour_writes_cut_from_the_report_fail() {
+  reference_output >"$work/reference.txt"
+  report_output | without_section_4 >"$work/report.txt"
+
+  run_compare
+  assert_fails
+  assert_output_has 'report has no section 4'
+}
+
+test_one_hour_writes_the_reference_lacks_fail() {
+  reference_output | without_section_4 >"$work/reference.txt"
+  report_output >"$work/report.txt"
+
+  run_compare
+  assert_fails
+  assert_output_has 'the reference has no section 4'
+}
+
+test_a_one_hour_writes_cell_that_differs_fails_and_names_the_cell() {
+  reference_output >"$work/reference.txt"
+  report_output | sed 's/tokens=1,000/tokens=1,001/' >"$work/report.txt"
+
+  run_compare
+  assert_fails
+  assert_output_has 'section 4, row 1a2b3c4d, column tokens: reference 1,000, report 1,001'
+}
+
+test_one_hour_writes_that_keep_the_calls_key_fail() {
+  reference_output >"$work/reference.txt"
+  report_output | sed 's/steps=3/calls=3/' >"$work/report.txt"
+
+  run_compare
+  assert_fails
+  assert_output_has 'section 4, row 1a2b3c4d, column calls: reference steps=3, report calls=3'
+}
+
+test_a_one_hour_writes_repo_or_summary_that_differs_fails_without_printing_them() {
+  reference_output >"$work/reference.txt"
+  report_output | sed -e '/models=/s/acme\/widgets/acme\/secrets/' -e '/models=/s/pipe bug/secret bug/' >"$work/report.txt"
+
+  run_compare
+  assert_fails
+  assert_output_has 'section 4, row 1a2b3c4d, column Repo: differs (values not shown)'
+  assert_output_has 'section 4, row 1a2b3c4d, column Summary: differs (values not shown)'
+  assert_output_lacks 'secret'
 }
 
 test_a_cell_that_differs_fails_and_names_the_cell() {
@@ -595,7 +652,7 @@ EOF
   chmod +x "$1"
 }
 
-# What the reference script prints (section 4 is not in the report yet).
+# What the reference script prints.
 reference_output() {
   cat <<'EOF'
 Report window: last 30 days (since 2026-11-06T10:00:00Z) | 1,234 model calls
@@ -653,7 +710,15 @@ Claude 5m  |   1.0% (2/200)       |  20.0% (3/15)         | -                   
 Claude 1h  | -                    | -                     | -                     | -
 OpenAI     |   0.0% (0/50)        | -                     | -                     | -
 Gemini     | -                    | -                     | -                     | -
+
+=== 4. SESSIONS WITH cache_write_1h ===
+1a2b3c4d | acme/widgets             | models=claude-opus-4.6 | steps=3 | tokens=1,000 | cost=$0.50 | fix the | pipe bug
 EOF
+}
+
+# The output on stdin without its section 4.
+without_section_4() {
+  awk '/^=== 4\./ { skip = 1 } !skip'
 }
 
 # What the reference script prints for `--session 1a2b`.

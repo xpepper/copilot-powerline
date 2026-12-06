@@ -330,7 +330,7 @@ The overrides also work in the `command` of Copilot CLI's `statusLine` setting, 
 
 ### Cache Cost Report
 
-`copilot-powerline report` prints the Cache Cost Report: a look back over your past sessions that breaks their spend down by how they used the prompt cache. It reads Copilot's session database, read-only, from `~/.copilot/session-store.db` (or the file given with `--db`), and covers the last 30 days unless you pass `--days N` (`--days 0` covers all history). After the breakdown by model, it lists the 15 most expensive sessions, or the number you pass with `--top N`, and ends with the Prefix Loss rate by Step Gap.
+`copilot-powerline report` prints the Cache Cost Report: a look back over your past sessions that breaks their spend down by how they used the prompt cache. It reads Copilot's session database, read-only, from `~/.copilot/session-store.db` (or the file given with `--db`), and covers the last 30 days unless you pass `--days N` (`--days 0` covers all history). After the breakdown by model, it lists the 15 most expensive sessions, or the number you pass with `--top N`, then shows the Prefix Loss rate by Step Gap, and ends with the sessions that wrote 1-hour cache entries, when any did.
 
 ```text
 Report window: last 30 days (since 2026-11-05T09:12:44Z) | 1,284 steps
@@ -356,6 +356,9 @@ Claude 5m  |   0.5% (3/640)        |  83.3% (5/6)          | 100.0% (3/3)       
 Claude 1h  |   0.5% (1/205)        |   0.0% (0/7)          | -                     | 100.0% (1/1)
 OpenAI     |   1.1% (1/92)         |  25.0% (1/4)          | -                     | -
 Gemini     | -                     | -                     | -                     | -
+
+=== 4. SESSIONS WITH cache_write_1h ===
+1f9c07e3 | octocat/invented-app     | models=claude-sonnet-4.6 | steps=12 | tokens=184,320 | cost=$1.11 | Draft the migration guide
 ```
 
 Each row sums one model's steps, most expensive first:
@@ -381,6 +384,13 @@ The third table shows how often a Prefix Loss follows a short or a long Step Gap
 - **Family**: `Claude 5m` and `Claude 1h` for models whose name contains `claude` (`1h` when that step wrote 1-hour cache tokens), `OpenAI` for names that contain `gpt`, and `Gemini` for names that contain `gemini`. Steps of other models are left out.
 - **Step Gap**: `0-5m` (under 5 minutes), `5-30m` (under 30 minutes), `30-60m` (under an hour) and `>60m`.
 - **Cell**: the share of the counted steps that were Prefix Losses, then the number of Prefix Losses and of counted steps (`83.3% (5/6)`). A cell is `-` when no step was counted. A step is counted when it follows an earlier step of the same agent on the same model, is not a compaction, and both prompts held at least 10,000 tokens. A step with no readable time, or that follows one, has no Step Gap and is not counted. Whether it read less than half of the previous prompt from the cache decides if it is also a Prefix Loss.
+
+The last section lists the sessions where Claude wrote 1-hour cache entries, which cost twice the input rate. It is left out when no step in the window wrote one. Each line is one session, highest 1-hour write cost first:
+
+- The first eight characters of the session id, and its repository as in the second table, cut to 24 characters.
+- **models**: the models that wrote 1-hour entries, in name order.
+- **steps**, **tokens** and **cost**: how many of the session's steps wrote 1-hour entries, how many tokens they wrote, and what those tokens cost.
+- The session's summary, as in the second table.
 
 #### One session, step by step
 

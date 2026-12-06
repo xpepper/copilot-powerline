@@ -6,6 +6,7 @@ mod by_model;
 mod by_session;
 mod by_step;
 mod by_step_gap;
+mod one_hour_writes;
 mod steps;
 
 use crate::db;
@@ -49,14 +50,20 @@ pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<Strin
     let sessions = db::read_sessions(db_path)?;
     // Each table ends with a newline, so one more separates the sections by
     // a blank line.
-    Ok(format!(
+    let mut report = format!(
         "Report window: {} | {} steps\n\n{}\n{}\n{}",
         window.label,
         thousands(rows.len()),
         by_model::render(&by_model::breakdown(&steps)),
         by_session::render(&by_session::breakdown(&steps), top, &sessions),
         by_step_gap::render(&by_step_gap::breakdown(&steps))
-    ))
+    );
+    let one_hour_writes = one_hour_writes::render(&one_hour_writes::breakdown(&steps), &sessions);
+    if !one_hour_writes.is_empty() {
+        report.push('\n');
+        report.push_str(&one_hour_writes);
+    }
+    Ok(report)
 }
 
 /// The report on the one Session whose id starts with `prefix`, from the

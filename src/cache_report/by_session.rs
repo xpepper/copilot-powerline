@@ -128,7 +128,7 @@ fn model_label(models: &[(String, u64)]) -> String {
 
 /// The `Repo` column: the Session's `repository`, else the last part of its
 /// `cwd`, else `unknown`.
-fn repo(row: Option<&SessionRow>) -> &str {
+pub(super) fn repo(row: Option<&SessionRow>) -> &str {
     row.and_then(|row| {
         row.repository
             .as_deref()
@@ -151,7 +151,7 @@ fn last_part(path: &str) -> &str {
 
 /// The `Summary` column: the Session's summary on one line, without the
 /// whitespace at either end, cut to 50 characters.
-fn summary(row: Option<&SessionRow>) -> String {
+pub(super) fn summary(row: Option<&SessionRow>) -> String {
     row.and_then(|row| row.summary.as_deref())
         .unwrap_or("")
         .replace('\n', " ")
@@ -162,7 +162,7 @@ fn summary(row: Option<&SessionRow>) -> String {
 }
 
 /// `text` cut to its first `width` characters.
-fn cut(text: &str, width: usize) -> &str {
+pub(super) fn cut(text: &str, width: usize) -> &str {
     match text.char_indices().nth(width) {
         Some((index, _)) => &text[..index],
         None => text,
