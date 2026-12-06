@@ -336,12 +336,6 @@ mod tests {
 
     #[test]
     fn test_cache_entry_roundtrip() {
-        let temp_file = std::env::temp_dir().join(format!(
-            "test_cache_{}_{}.json",
-            std::process::id(),
-            current_timestamp()
-        ));
-
         let entry = PrCacheEntry {
             timestamp: 1000,
             pr: Some(PullRequestInfo {
@@ -352,31 +346,17 @@ mod tests {
             }),
         };
 
-        write_cache(&temp_file, &entry);
-        let loaded = read_cache::<PrCacheEntry>(&temp_file).unwrap();
-        assert_eq!(loaded, entry);
-
-        let _ = fs::remove_file(&temp_file);
+        assert_eq!(read_back(&entry, "test_cache"), entry);
     }
 
     #[test]
     fn test_cache_entry_none_roundtrip() {
-        let temp_file = std::env::temp_dir().join(format!(
-            "test_cache_none_{}_{}.json",
-            std::process::id(),
-            current_timestamp()
-        ));
-
         let entry = PrCacheEntry {
             timestamp: 12345,
             pr: None,
         };
 
-        write_cache(&temp_file, &entry);
-        let loaded = read_cache::<PrCacheEntry>(&temp_file).unwrap();
-        assert_eq!(loaded, entry);
-
-        let _ = fs::remove_file(&temp_file);
+        assert_eq!(read_back(&entry, "test_cache_none"), entry);
     }
 
     #[test]
@@ -622,6 +602,21 @@ mod tests {
     }
 
     // Helpers.
+
+    /// `entry` as it reads back from the cache file written for it, named
+    /// after `name` so that tests which run in the same second do not share
+    /// one file.
+    fn read_back(entry: &PrCacheEntry, name: &str) -> PrCacheEntry {
+        let temp_file = std::env::temp_dir().join(format!(
+            "{name}_{}_{}.json",
+            std::process::id(),
+            current_timestamp()
+        ));
+        write_cache(&temp_file, entry);
+        let loaded = read_cache::<PrCacheEntry>(&temp_file).unwrap();
+        let _ = fs::remove_file(&temp_file);
+        loaded
+    }
 
     fn pr_view(fields: &str) -> Option<PrView> {
         let json = format!(
