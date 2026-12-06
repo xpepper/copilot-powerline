@@ -75,9 +75,10 @@ On pull requests, CI's `Mutants` job runs the same script. It is advisory, not a
 
 ---
 
-## 6. Commits and Releases
+## 6. Commits, Pull Requests and Releases
 
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Besides `feat`, `fix`, `docs`, `test` and `refactor`, this repo uses `perf`, `style`, `build`, `ci` and `chore`.
+- Pull request bodies: start from `.github/PULL_REQUEST_TEMPLATE.md`. The `pr` skill's Evidence and Merge Danger sections are optional. Fill them in from checks the change already ran, as one-line bullets: a run that CI cannot repeat (such as a comparison with a reference script on a real database), or what was not verified. Add Merge Danger only when a behaviour that users have today changes; name it and ask the reviewer to decide. Writing the body costs no extra build, worktree or test run: leave out a section that would need one.
 - Releases: run `scripts/release.sh` (see `RELEASING.md`). Never run `cargo publish` by hand: CI publishes to crates.io after the GitHub Release exists, and a crates.io version cannot be deleted or re-uploaded.
 
 ---
