@@ -298,10 +298,12 @@ mod tests {
 
     #[test]
     fn test_without_a_repository_the_repo_is_the_last_part_of_the_working_directory() {
+        // A root directory has no last part, so the Repo is left empty.
         for (cwd, expected) in [
             ("/work/demo", "demo"),
             ("/work/demo/", "demo"),
             ("demo", "demo"),
+            ("/", ""),
         ] {
             let rows = [row("s1", None, Some(cwd), None)];
 
