@@ -1,6 +1,7 @@
 //! The Cache Cost Report's most expensive Sessions: what each of them was
 //! billed, where it ran and what it was about.
 
+use super::SessionGroups;
 use super::by_model::Figures;
 use super::steps::PricedStep;
 use crate::db::SessionRow;
@@ -23,23 +24,14 @@ pub struct SessionFigures {
 /// Each Session's figures, highest actual price first. Of Sessions with the
 /// same price, the one whose first Step was read first comes first.
 pub fn breakdown(steps: &[PricedStep]) -> Vec<SessionFigures> {
-    let mut sessions: Vec<SessionFigures> = Vec::new();
-    let mut indexes: HashMap<&str, usize> = HashMap::new();
+    let mut groups = SessionGroups::new();
     for step in steps {
-        let index = match indexes.get(step.session_id.as_str()) {
-            Some(&index) => index,
-            None => {
-                indexes.insert(&step.session_id, sessions.len());
-                sessions.push(SessionFigures {
-                    id: step.session_id.clone(),
-                    first_created_at: step.created_at.clone(),
-                    models: Vec::new(),
-                    totals: Figures::default(),
-                });
-                sessions.len() - 1
-            }
-        };
-        let session = &mut sessions[index];
+        let session = groups.entry(&step.session_id, || SessionFigures {
+            id: step.session_id.clone(),
+            first_created_at: step.created_at.clone(),
+            models: Vec::new(),
+            totals: Figures::default(),
+        });
         match session
             .models
             .iter_mut()
@@ -52,6 +44,7 @@ pub fn breakdown(steps: &[PricedStep]) -> Vec<SessionFigures> {
     }
     // A stable sort keeps Sessions of equal price in the order they first
     // appear.
+    let mut sessions = groups.into_vec();
     sessions.sort_by(|a, b| b.totals.actual_usd.total_cmp(&a.totals.actual_usd));
     sessions
 }
@@ -128,7 +121,7 @@ fn model_label(models: &[(String, u64)]) -> String {
 
 /// The `Repo` column: the Session's `repository`, else the last part of its
 /// `cwd`, else `unknown`.
-fn repo(row: Option<&SessionRow>) -> &str {
+pub(super) fn repo(row: Option<&SessionRow>) -> &str {
     row.and_then(|row| {
         row.repository
             .as_deref()
@@ -151,7 +144,7 @@ fn last_part(path: &str) -> &str {
 
 /// The `Summary` column: the Session's summary on one line, without the
 /// whitespace at either end, cut to 50 characters.
-fn summary(row: Option<&SessionRow>) -> String {
+pub(super) fn summary(row: Option<&SessionRow>) -> String {
     row.and_then(|row| row.summary.as_deref())
         .unwrap_or("")
         .replace('\n', " ")
@@ -162,7 +155,7 @@ fn summary(row: Option<&SessionRow>) -> String {
 }
 
 /// `text` cut to its first `width` characters.
-fn cut(text: &str, width: usize) -> &str {
+pub(super) fn cut(text: &str, width: usize) -> &str {
     match text.char_indices().nth(width) {
         Some((index, _)) => &text[..index],
         None => text,

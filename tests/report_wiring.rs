@@ -15,7 +15,9 @@ fn test_report_prints_the_breakdown_by_model_and_the_most_expensive_sessions() {
 
     assert_eq!(
         report_of_fixture(&sandbox, &[]),
-        format!("{EXPECTED_BY_MODEL}\n{EXPECTED_BY_SESSION}\n{EXPECTED_BY_STEP_GAP}")
+        format!(
+            "{EXPECTED_BY_MODEL}\n{EXPECTED_BY_SESSION}\n{EXPECTED_BY_STEP_GAP}\n{EXPECTED_ONE_HOUR_WRITES}"
+        )
     );
 }
 
@@ -25,7 +27,9 @@ fn test_report_lists_the_most_expensive_sessions_asked_for() {
 
     assert_eq!(
         report_of_fixture(&sandbox, &["--top", "2"]),
-        format!("{EXPECTED_BY_MODEL}\n{EXPECTED_TOP_2}\n{EXPECTED_BY_STEP_GAP}")
+        format!(
+            "{EXPECTED_BY_MODEL}\n{EXPECTED_TOP_2}\n{EXPECTED_BY_STEP_GAP}\n{EXPECTED_ONE_HOUR_WRITES}"
+        )
     );
 }
 
@@ -37,6 +41,22 @@ fn test_report_prints_the_prefix_loss_rate_by_step_gap_of_every_family_and_bucke
     let report = report_of(&sandbox, &db, &[]);
 
     assert_eq!(step_gap_section(&report), EXPECTED_STEP_GAP_FIXTURE_TABLE);
+}
+
+#[test]
+fn test_report_without_one_hour_cache_writes_leaves_their_section_out() {
+    let sandbox = Sandbox::new();
+    let db = sandbox.home().join("no-1h.db");
+    db_with_step_at(&db, "2026-11-01T10:00:00.000Z");
+
+    let report = report_of(&sandbox, &db, &[]);
+
+    assert!(report.contains("=== 3."), "{report}");
+    assert!(!report.contains("=== 4."), "{report}");
+    assert!(
+        report.ends_with("| -\n") && !report.ends_with("\n\n"),
+        "the report ends with the last row of section 3: {report}"
+    );
 }
 
 #[test]
@@ -365,6 +385,16 @@ Claude 5m  |  33.3% (1/3)          | 100.0% (1/1)          | -                  
 Claude 1h  | 100.0% (1/1)          | -                     | -                     | -
 OpenAI     |   0.0% (0/1)          | 100.0% (1/1)          | -                     | -
 Gemini     |  66.7% (2/3)          | -                     | -                     | -
+";
+
+/// What the reference script prints as section 4 for `fixture_db`, in the
+/// glossary's words: `SESSIONS WITH cache_write_1h` without `(2.0x WRITE
+/// RATE)`, and `steps` for `calls`. The Session id is padded to 8
+/// characters, as in section 2. Only one of the Steps of `s1` wrote 1-hour
+/// entries.
+const EXPECTED_ONE_HOUR_WRITES: &str = "\
+=== 4. SESSIONS WITH cache_write_1h ===
+s1       | invented-org/invented-re | models=claude-large | steps=1 | tokens=40,000 | cost=$0.40 | Invented summary of the first Session, long enough
 ";
 
 /// What the reference script prints as section 3 for `step_gap_fixture_db`, in
@@ -1111,9 +1141,13 @@ fn session_fixture_db(sandbox: &Sandbox) -> PathBuf {
     path
 }
 
-/// The third section of `report`: from its title to the end.
+/// The third section of `report`: from its title to the blank line before the
+/// next section, or to the end.
 fn step_gap_section(report: &str) -> &str {
-    &report[report.find("=== 3.").expect("a third section")..]
+    let section = &report[report.find("=== 3.").expect("a third section")..];
+    section
+        .find("\n\n=== ")
+        .map_or(section, |end| &section[..=end])
 }
 
 /// What `report --days 0` prints for a fresh `fixture_db`, run with `args`,
