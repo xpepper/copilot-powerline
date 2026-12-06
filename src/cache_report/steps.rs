@@ -28,8 +28,14 @@ pub struct PricedStep {
     pub model: String,
     /// `input`, `cache_read`, `cache_write` and `cache_write_1h` tokens.
     pub prompt_tokens: i64,
+    pub input_tokens: i64,
     pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
     pub cache_write_1h_tokens: i64,
+    pub output_tokens: i64,
+    /// The Step Gap since the previous Step of the same Session, agent and
+    /// model.
+    pub step_gap: StepGap,
     /// The Step Gap in milliseconds, for a Step that the Prefix Loss rate
     /// counts: it passes every Prefix Loss condition but the one on the
     /// cache read, and its time and its previous Step's are both readable.
@@ -45,6 +51,18 @@ pub struct PricedStep {
     pub no_cache_usd: f64,
     /// The Prefix Loss Cost, when the Step is a Prefix Loss.
     pub prefix_loss_cost_usd: Option<f64>,
+}
+
+/// The Step Gap of a Step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StepGap {
+    /// The Step is the first of its Session, agent and model.
+    #[default]
+    Start,
+    /// The Step or the Step before it has no readable time.
+    Unknown,
+    /// The Step Gap in milliseconds.
+    Ms(i64),
 }
 
 /// What the next Step of a group knows of the Step before it.
@@ -87,9 +105,18 @@ pub fn price_steps(rows: &[UsageRow]) -> Result<Vec<PricedStep>, String> {
             .filter(|previous| details.compares_with(previous.prompt_tokens));
         let prefix_loss_cost_usd = comparable_previous
             .and_then(|previous| details.prefix_loss_cost_usd(previous.prompt_tokens));
-        let counted_step_gap_ms =
-            comparable_previous.and_then(|previous| Some(created_ms? - previous.created_ms?));
-        steps.push(details.priced(row, prefix_loss_cost_usd, counted_step_gap_ms));
+        let step_gap = match previous {
+            None => StepGap::Start,
+            Some(previous) => match (created_ms, previous.created_ms) {
+                (Some(ms), Some(previous_ms)) => StepGap::Ms(ms - previous_ms),
+                _ => StepGap::Unknown,
+            },
+        };
+        let counted_step_gap_ms = match step_gap {
+            StepGap::Ms(ms) => comparable_previous.map(|_| ms),
+            StepGap::Start | StepGap::Unknown => None,
+        };
+        steps.push(details.priced(row, prefix_loss_cost_usd, step_gap, counted_step_gap_ms));
     }
     Ok(steps)
 }
@@ -243,6 +270,7 @@ impl TokenDetails {
         &self,
         row: &UsageRow,
         prefix_loss_cost_usd: Option<f64>,
+        step_gap: StepGap,
         counted_step_gap_ms: Option<i64>,
     ) -> PricedStep {
         let input_usd = self.usd(TokenType::Input);
@@ -259,8 +287,12 @@ impl TokenDetails {
             created_at: row.created_at.clone(),
             model: row.model.clone(),
             prompt_tokens: self.prompt_tokens(),
+            input_tokens: self.counts.input,
             cache_read_tokens: self.counts.cache_read,
+            cache_write_tokens: self.counts.cache_write,
             cache_write_1h_tokens: self.counts.cache_write_1h,
+            output_tokens: self.counts.output,
+            step_gap,
             counted_step_gap_ms,
             input_usd,
             cache_read_usd,
@@ -669,6 +701,66 @@ mod tests {
         ]));
 
         assert_eq!(step.cache_write_1h_tokens, 1_500);
+    }
+
+    #[test]
+    fn test_counts_the_tokens_of_each_type() {
+        let step = only_step(step().tokens(&[
+            ("input", 1_000),
+            ("cache_read", 2_000),
+            ("cache_write", 3_000),
+            ("cache_write_1h", 4_000),
+            ("output", 500),
+        ]));
+
+        assert_eq!(step.input_tokens, 1_000);
+        assert_eq!(step.cache_read_tokens, 2_000);
+        assert_eq!(step.cache_write_tokens, 3_000);
+        assert_eq!(step.cache_write_1h_tokens, 4_000);
+        assert_eq!(step.output_tokens, 500);
+    }
+
+    #[test]
+    fn test_the_first_step_of_a_group_starts_it() {
+        let steps = price(&[
+            step().at(PREVIOUS_AT).row,
+            step().at(LATER).agent("sub-agent").row,
+            step().at(LATER).model("gpt-5-mini").row,
+        ]);
+
+        let step_gaps: Vec<StepGap> = steps.iter().map(|s| s.step_gap).collect();
+        assert_eq!(step_gaps, [StepGap::Start; 3]);
+    }
+
+    #[test]
+    fn test_every_step_after_another_of_its_group_has_a_step_gap() {
+        // Small prompts and a compaction are not counted for the Prefix
+        // Loss rate, but still follow a Step.
+        let steps = price(&[
+            step().at(PREVIOUS_AT).tokens(&[("input", 10)]).row,
+            step().at(LATER).tokens(&[("input", 10)]).row,
+            step()
+                .at("2026-11-01T10:06:00.500Z")
+                .initiator(COMPACTION)
+                .tokens(&[("input", 20_000)])
+                .row,
+        ]);
+
+        let step_gaps: Vec<StepGap> = steps.iter().map(|s| s.step_gap).collect();
+        assert_eq!(
+            step_gaps,
+            [StepGap::Start, StepGap::Ms(60_000), StepGap::Ms(300_500)]
+        );
+        assert_eq!(steps[2].counted_step_gap_ms, None);
+    }
+
+    #[test]
+    fn test_a_step_after_another_without_a_readable_time_has_an_unknown_step_gap() {
+        for (first, second) in [(Some(PREVIOUS_AT), None), (None, Some(LATER))] {
+            let steps = two_comparable_steps_at(first, second);
+
+            assert_eq!(steps[1].step_gap, StepGap::Unknown, "{first:?} {second:?}");
+        }
     }
 
     // Helpers.
