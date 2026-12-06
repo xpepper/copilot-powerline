@@ -1,8 +1,8 @@
 //! The Cache Cost Report's Step-by-Step breakdown of one Session: what each
 //! Step sent and cost, and which Steps were Prefix Losses.
 
-use super::by_model::Figures;
-use super::by_session::describe;
+use super::columns::describe;
+use super::figures::Figures;
 use super::steps::{PricedStep, StepGap};
 use super::thousands;
 use crate::db::SessionRow;

@@ -179,26 +179,29 @@ reference_path, report_path, top = sys.argv[1], sys.argv[2], int(sys.argv[3])
 # "session" for the report of one Session, else empty; and what prefixes OK.
 session_mode, ok_label = sys.argv[4] == "session", sys.argv[5]
 
-# The sections that the report prints, by number: each one's title in the
-# reference and in the report, the headers that the report renames, and the
-# columns that hold text from the database. Those are never printed. A section
-# of lines without a header names its "columns" instead, and its renames are
-# of the keys of its key=value cells. An "optional" section may be absent from
-# both outputs.
+# The sections that the report prints, by number: each one's "kind", its title
+# in the reference and in the report, the headers that the report renames, and
+# the columns that hold text from the database. Those are never printed. A
+# "table" has a header row. The lines of a "lines" section have none, so it
+# names its "columns" instead, and its renames are of the keys of its key=value
+# cells. An "optional" section may be absent from both outputs.
 SECTIONS = {
     1: {
+        "kind": "table",
         "reference_title": "BREAKDOWN BY MODEL",
         "title": "BREAKDOWN BY MODEL",
         "renames": {"Calls": "Steps", "0%Cache$": "NoCache$", "Misses": "Losses", "Miss+$": "Loss$"},
         "hidden": (),
     },
     2: {
+        "kind": "table",
         "reference_title": f"TOP {top} MOST EXPENSIVE SESSIONS",
         "title": f"TOP {top} MOST EXPENSIVE SESSIONS",
         "renames": {"Calls": "Steps", "0%C$": "NoCache$", "Miss": "Losses", "Miss+$": "Loss$"},
         "hidden": ("Repo", "Summary"),
     },
     3: {
+        "kind": "table",
         "reference_title": "PREFIX-MISS RATE BY IDLE GAP (>=10K CONTEXT, <50% PREFIX RETAINED)",
         "title": "PREFIX LOSS RATE BY STEP GAP (PROMPTS OF >=10K TOKENS)",
         "renames": {
@@ -208,6 +211,7 @@ SECTIONS = {
         "hidden": (),
     },
     4: {
+        "kind": "lines",
         "reference_title": "SESSIONS WITH cache_write_1h (2.0x WRITE RATE)",
         "title": "SESSIONS WITH cache_write_1h",
         "columns": ("Session", "Repo", "models", "calls", "tokens", "cost", "Summary"),
@@ -233,6 +237,12 @@ SECTION = re.compile(r"^=== (\d+)\. (.*) ===$")
 DRILL_DOWN_TITLE = re.compile(r"^=== ([A-Z-]+ BREAKDOWN) ===$")
 STEP_LINE = re.compile(r"^  #\s*(\d+) (.*)$")
 TOKEN = re.compile(r"(\w+)=\s*(-?[\d,]+)")
+
+
+def counted(count, noun):
+    """The count, a number or its text as printed ("1,234"), followed by its
+    noun, in the plural unless the count is 1: "1 step", "1,234 steps"."""
+    return f"{count} {noun}" if str(count) == "1" else f"{count} {noun}s"
 
 
 def read(path):
@@ -394,7 +404,7 @@ def compare_cells(number, spec, header, reference_rows, rows, problems):
             got_key, _, got_value = got.partition("=")
             if column in spec["hidden"]:
                 problems.append(f"{where}: differs (values not shown)")
-            elif "columns" in spec and want_key == got_key:
+            elif spec["kind"] == "lines" and want_key == got_key:
                 problems.append(f"{where}: reference {want_value}, report {got_value}")
             else:
                 problems.append(f"{where}: reference {want}, report {got}")
@@ -406,7 +416,7 @@ def compare_section(number, spec, reference, report, problems):
         problems.append(f"section {number}: the reference title is {reference['title']!r}, the script expects {spec['reference_title']!r}")
     if report["title"] != spec["title"]:
         problems.append(f"section {number}: the report title is {report['title']!r}, the script expects {spec['title']!r}")
-    if "columns" in spec:
+    if spec["kind"] == "lines":
         header, reference_rows = lines_table(reference["lines"], spec)
         reference_rows = [[renamed_key(cell, spec["renames"]) for cell in row] for row in reference_rows]
         _, rows = lines_table(report["lines"], spec)
@@ -464,7 +474,7 @@ def main():
         else:
             size = compare_section(number, spec, reference, report, problems)
             if size:
-                compared.append(f"section {number}: {size[0]} rows x {size[1]} columns")
+                compared.append(f"section {number}: {counted(size[0], 'row')} x {size[1]} columns")
 
     for number, report in report_sections.items():
         if number not in SECTIONS:
@@ -491,7 +501,7 @@ def main():
         for note in notes:
             print(f"  {note}", file=sys.stderr)
         sys.exit(1)
-    print(f"{ok_label}OK: {report_window[1]} steps ({report_window[0]})")
+    print(f"{ok_label}OK: {counted(report_window[1], 'step')} ({report_window[0]})")
     for line in compared + notes:
         print(f"  {line}")
 

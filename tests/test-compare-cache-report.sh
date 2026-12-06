@@ -20,7 +20,7 @@ test_identical_tables_with_renamed_headers_match() {
   assert_output_has 'section 1: 3 rows x 12 columns'
   assert_output_has 'section 2: 2 rows x 14 columns'
   assert_output_has 'section 3: 4 rows x 5 columns'
-  assert_output_has 'section 4: 1 rows x 7 columns'
+  assert_output_has 'section 4: 1 row x 7 columns'
 }
 
 test_the_window_cutoff_time_is_ignored() {
@@ -37,6 +37,7 @@ test_a_window_of_one_step_matches_the_reference_of_one_model_call() {
 
   run_compare
   assert_succeeds
+  assert_output_has 'OK: 1 step ('
 }
 
 test_a_section_the_script_does_not_compare_is_listed_as_not_compared() {

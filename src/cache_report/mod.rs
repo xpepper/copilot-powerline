@@ -6,6 +6,8 @@ mod by_model;
 mod by_session;
 mod by_step;
 mod by_step_gap;
+mod columns;
+mod figures;
 mod one_hour_writes;
 mod steps;
 
@@ -113,7 +115,7 @@ fn ambiguous_prefix(
     for session_id in matches {
         let row = sessions.iter().find(|row| row.id == *session_id);
         // Writing to a String cannot fail.
-        let _ = write!(message, "\n  {}", by_session::describe(session_id, row));
+        let _ = write!(message, "\n  {}", columns::describe(session_id, row));
     }
     Failure {
         message,
