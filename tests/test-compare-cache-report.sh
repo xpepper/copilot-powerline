@@ -31,6 +31,14 @@ test_the_window_cutoff_time_is_ignored() {
   assert_succeeds
 }
 
+test_a_window_of_one_step_matches_the_reference_of_one_model_call() {
+  reference_output | sed 's/1,234 model calls/1 model calls/' >"$work/reference.txt"
+  report_output | sed 's/1,234 steps/1 step/' >"$work/report.txt"
+
+  run_compare
+  assert_succeeds
+}
+
 test_a_section_the_script_does_not_compare_is_listed_as_not_compared() {
   { reference_output; printf '\n=== 5. SOMETHING ELSE ===\nA | B\n'; } >"$work/reference.txt"
   report_output >"$work/report.txt"

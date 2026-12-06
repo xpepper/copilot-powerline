@@ -51,9 +51,9 @@ pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<Strin
     // Each table ends with a newline, so one more separates the sections by
     // a blank line.
     let mut report = format!(
-        "Report window: {} | {} steps\n\n{}\n{}\n{}",
+        "Report window: {} | {}\n\n{}\n{}\n{}",
         window.label,
-        thousands(rows.len()),
+        step_count(rows.len()),
         by_model::render(&by_model::breakdown(&steps)),
         by_session::render(&by_session::breakdown(&steps), top, &sessions),
         by_step_gap::render(&by_step_gap::breakdown(&steps))
@@ -85,8 +85,8 @@ pub fn run_session(db_path: &Path, prefix: &str, all_steps: bool) -> Result<Stri
     let steps = steps::price_steps(&rows)?;
     let row = sessions.iter().find(|row| row.id == session_id);
     Ok(format!(
-        "Report window: {label} | {} steps\n\n{}\n{}",
-        thousands(rows.len()),
+        "Report window: {label} | {}\n\n{}\n{}",
+        step_count(rows.len()),
         by_model::render(&by_model::breakdown(&steps)),
         by_step::render(session_id, row, &by_step::breakdown(&steps, all_steps))
     ))
@@ -175,6 +175,13 @@ impl<'a, T> SessionGroups<'a, T> {
     }
 }
 
+/// `count` followed by the word Step, in the plural unless `count` is 1:
+/// "1 step", "1,284 steps".
+fn step_count(count: usize) -> String {
+    let noun = if count == 1 { "step" } else { "steps" };
+    format!("{} {noun}", thousands(count))
+}
+
 /// The whole number `count` with a comma between each group of three
 /// digits, and its sign before them.
 fn thousands(count: impl std::fmt::Display) -> String {
@@ -226,6 +233,14 @@ mod tests {
         assert_eq!(thousands(-123), "-123");
         assert_eq!(thousands(-1_234), "-1,234");
         assert_eq!(thousands(-123_456), "-123,456");
+    }
+
+    #[test]
+    fn test_step_count_says_step_for_one_and_steps_for_any_other_count() {
+        assert_eq!(step_count(0), "0 steps");
+        assert_eq!(step_count(1), "1 step");
+        assert_eq!(step_count(2), "2 steps");
+        assert_eq!(step_count(1_284), "1,284 steps");
     }
 
     #[test]

@@ -228,7 +228,7 @@ TOTAL_RENAMES = {"0%-cache": "NoCache", "Misses": "Losses", "Extra miss cost": "
 STEP_COLUMNS = ("time", "Step Gap", "model", "prompt", "rd", "wr", "in", "out", "cost")
 TOKEN_COLUMNS = STEP_COLUMNS[3:8]
 
-WINDOW = re.compile(r"^Report window: (.+?) \| ([\d,]+) (?:model calls|steps)$")
+WINDOW = re.compile(r"^Report window: (.+?) \| ([\d,]+) (?:model calls|steps?)$")
 SECTION = re.compile(r"^=== (\d+)\. (.*) ===$")
 DRILL_DOWN_TITLE = re.compile(r"^=== ([A-Z-]+ BREAKDOWN) ===$")
 STEP_LINE = re.compile(r"^  #\s*(\d+) (.*)$")
