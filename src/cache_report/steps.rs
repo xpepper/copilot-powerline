@@ -71,16 +71,69 @@ struct TokenDetail {
     batch_size: f64,
 }
 
+/// A token type the report prices. Copilot names it in `tokenType`.
+#[derive(Debug, Clone, Copy)]
+enum TokenType {
+    Input,
+    CacheRead,
+    CacheWrite,
+    CacheWrite1h,
+    Output,
+}
+
+impl TokenType {
+    /// The type Copilot calls `name`, or `None` for one the report does not
+    /// use.
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "input" => Some(Self::Input),
+            "cache_read" => Some(Self::CacheRead),
+            "cache_write" => Some(Self::CacheWrite),
+            "cache_write_1h" => Some(Self::CacheWrite1h),
+            "output" => Some(Self::Output),
+            _ => None,
+        }
+    }
+}
+
+/// One value for each [`TokenType`].
+#[derive(Debug, Default)]
+struct PerTokenType<T> {
+    input: T,
+    cache_read: T,
+    cache_write: T,
+    cache_write_1h: T,
+    output: T,
+}
+
+impl<T> PerTokenType<T> {
+    fn get(&self, token_type: TokenType) -> &T {
+        match token_type {
+            TokenType::Input => &self.input,
+            TokenType::CacheRead => &self.cache_read,
+            TokenType::CacheWrite => &self.cache_write,
+            TokenType::CacheWrite1h => &self.cache_write_1h,
+            TokenType::Output => &self.output,
+        }
+    }
+
+    fn get_mut(&mut self, token_type: TokenType) -> &mut T {
+        match token_type {
+            TokenType::Input => &mut self.input,
+            TokenType::CacheRead => &mut self.cache_read,
+            TokenType::CacheWrite => &mut self.cache_write,
+            TokenType::CacheWrite1h => &mut self.cache_write_1h,
+            TokenType::Output => &mut self.output,
+        }
+    }
+}
+
 /// A Step's token counts by type, and the rate in nano AIU per token of each
 /// type it lists.
 #[derive(Debug, Default)]
 struct TokenDetails {
-    input: i64,
-    cache_read: i64,
-    cache_write: i64,
-    cache_write_1h: i64,
-    output: i64,
-    rates: HashMap<String, f64>,
+    counts: PerTokenType<i64>,
+    rates: PerTokenType<Option<f64>>,
 }
 
 impl TokenDetails {
@@ -101,68 +154,60 @@ impl TokenDetails {
                     entry.batch_size, entry.token_type
                 )));
             }
-            let count = match entry.token_type.as_str() {
-                "input" => &mut details.input,
-                "cache_read" => &mut details.cache_read,
-                "cache_write" => &mut details.cache_write,
-                "cache_write_1h" => &mut details.cache_write_1h,
-                "output" => &mut details.output,
-                _ => continue,
+            let Some(token_type) = TokenType::parse(&entry.token_type) else {
+                continue;
             };
-            *count += entry.token_count;
-            details
-                .rates
-                .insert(entry.token_type, entry.cost_per_batch / entry.batch_size);
+            *details.counts.get_mut(token_type) += entry.token_count;
+            *details.rates.get_mut(token_type) = Some(entry.cost_per_batch / entry.batch_size);
         }
         Ok(details)
     }
 
     fn prompt_tokens(&self) -> i64 {
-        self.input + self.cache_read + self.cache_write + self.cache_write_1h
-    }
-
-    fn rate(&self, token_type: &str) -> Option<f64> {
-        self.rates.get(token_type).copied()
+        let counts = &self.counts;
+        counts.input + counts.cache_read + counts.cache_write + counts.cache_write_1h
     }
 
     fn input_rate(&self) -> f64 {
-        self.rate("input").unwrap_or(0.0)
+        self.rates.input.unwrap_or(0.0)
     }
 
-    fn usd(&self, tokens: i64, token_type: &str) -> f64 {
-        (tokens as f64 * self.rate(token_type).unwrap_or(0.0)) / NANO_AIU_PER_USD
+    fn usd(&self, token_type: TokenType) -> f64 {
+        (*self.counts.get(token_type) as f64 * self.rates.get(token_type).unwrap_or(0.0))
+            / NANO_AIU_PER_USD
     }
 
     /// The Prefix Loss Cost of this Step after a Step that sent
     /// `previous_prompt` tokens, or `None` when it kept its prefix.
     fn prefix_loss_cost_usd(&self, previous_prompt: i64) -> Option<f64> {
         let prompt = self.prompt_tokens();
+        let cache_read = self.counts.cache_read;
         if previous_prompt < PREFIX_LOSS_MIN_TOKENS
             || prompt < PREFIX_LOSS_MIN_TOKENS
-            || self.cache_read as f64 >= PREFIX_LOSS_MAX_READ_SHARE * previous_prompt as f64
+            || cache_read as f64 >= PREFIX_LOSS_MAX_READ_SHARE * previous_prompt as f64
         {
             return None;
         }
-        let missed_prefix = (previous_prompt.min(prompt) - self.cache_read).max(0);
+        let missed_prefix = (previous_prompt.min(prompt) - cache_read).max(0);
         // The lost prefix was paid at the rate of the tokens that can hold it
         // all, the 1-hour cache write first.
-        let paid_rate = if self.cache_write_1h >= missed_prefix {
-            self.rate("cache_write_1h").unwrap_or(self.input_rate())
-        } else if self.cache_write >= missed_prefix {
-            self.rate("cache_write").unwrap_or(self.input_rate())
+        let paid_rate = if self.counts.cache_write_1h >= missed_prefix {
+            self.rates.cache_write_1h.unwrap_or(self.input_rate())
+        } else if self.counts.cache_write >= missed_prefix {
+            self.rates.cache_write.unwrap_or(self.input_rate())
         } else {
             self.input_rate()
         };
-        let cache_read_rate = self.rate("cache_read").unwrap_or(0.0);
+        let cache_read_rate = self.rates.cache_read.unwrap_or(0.0);
         Some(missed_prefix as f64 * (paid_rate - cache_read_rate).max(0.0) / NANO_AIU_PER_USD)
     }
 
     fn priced(&self, row: &UsageRow, prefix_loss_cost_usd: Option<f64>) -> PricedStep {
-        let input_usd = self.usd(self.input, "input");
-        let cache_read_usd = self.usd(self.cache_read, "cache_read");
-        let cache_write_usd = self.usd(self.cache_write, "cache_write");
-        let cache_write_1h_usd = self.usd(self.cache_write_1h, "cache_write_1h");
-        let output_usd = self.usd(self.output, "output");
+        let input_usd = self.usd(TokenType::Input);
+        let cache_read_usd = self.usd(TokenType::CacheRead);
+        let cache_write_usd = self.usd(TokenType::CacheWrite);
+        let cache_write_1h_usd = self.usd(TokenType::CacheWrite1h);
+        let output_usd = self.usd(TokenType::Output);
         let actual_usd = match row.total_nano_aiu {
             Some(nano) => nano as f64 / NANO_AIU_PER_USD,
             None => input_usd + cache_read_usd + cache_write_usd + cache_write_1h_usd + output_usd,
@@ -170,7 +215,7 @@ impl TokenDetails {
         PricedStep {
             model: row.model.clone(),
             prompt_tokens: self.prompt_tokens(),
-            cache_read_tokens: self.cache_read,
+            cache_read_tokens: self.counts.cache_read,
             input_usd,
             cache_read_usd,
             cache_write_usd,
