@@ -7,8 +7,7 @@ use crate::db::SessionRow;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-/// One Session's figures over the report window, and what only its own Steps
-/// show.
+/// One Session's figures over the window, and what only its own Steps show.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionFigures {
     pub id: String,
@@ -57,10 +56,10 @@ pub fn breakdown(steps: &[PricedStep]) -> Vec<SessionFigures> {
     sessions
 }
 
-/// The `top` most expensive Sessions as a text table, one row each. `table`
+/// The `top` most expensive Sessions as a text table, one row each. `rows`
 /// holds the `sessions` rows, which name each Session's repository and
 /// summary.
-pub fn render(sessions: &[SessionFigures], top: usize, table: &[SessionRow]) -> String {
+pub fn render(sessions: &[SessionFigures], top: usize, rows: &[SessionRow]) -> String {
     let header = format!(
         "{:<8} | {:<10} | {:<22} | {:<18} | {:>5} | {:>5} | {:>7} | {:>6} | {:>6} | {:>7} | {:>8} | {:>6} | {:>6} | {}",
         "Session",
@@ -79,13 +78,13 @@ pub fn render(sessions: &[SessionFigures], top: usize, table: &[SessionRow]) -> 
         "Summary"
     );
     let rule = "-".repeat(header.len());
-    let mut text = format!("=== 2. TOP {top} MOST EXPENSIVE SESSIONS ===\n{header}\n{rule}\n");
-    let rows: HashMap<&str, &SessionRow> = table.iter().map(|row| (row.id.as_str(), row)).collect();
+    let mut table = format!("=== 2. TOP {top} MOST EXPENSIVE SESSIONS ===\n{header}\n{rule}\n");
+    let by_id: HashMap<&str, &SessionRow> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
     for session in sessions.iter().take(top) {
-        let row = rows.get(session.id.as_str()).copied();
+        let row = by_id.get(session.id.as_str()).copied();
         let totals = &session.totals;
         let _ = writeln!(
-            text,
+            table,
             "{:<8} | {:<10} | {:<22} | {:<18} | {:>5} | {:>4.1}% | {:>7.2} | {:>6.2} | {:>6.2} | {:>7.2} | {:>8.2} | {:>6} | {:>6.2} | {}",
             cut(&session.id, 8),
             cut(session.first_created_at.as_deref().unwrap_or(""), 10),
@@ -103,7 +102,7 @@ pub fn render(sessions: &[SessionFigures], top: usize, table: &[SessionRow]) -> 
             summary(row)
         );
     }
-    text
+    table
 }
 
 /// The model with the most Steps, of models with as many the first to
@@ -293,16 +292,16 @@ mod tests {
 
     #[test]
     fn test_the_repo_is_the_sessions_repository() {
-        let table = [row("s1", Some("octo/widgets"), Some("/work/demo"), None)];
+        let rows = [row("s1", Some("octo/widgets"), Some("/work/demo"), None)];
 
-        assert_eq!(column(&rendered(&table), REPO), "octo/widgets");
+        assert_eq!(column(&rendered(&rows), REPO), "octo/widgets");
     }
 
     #[test]
     fn test_an_empty_repository_falls_back_to_the_working_directory() {
-        let table = [row("s1", Some(""), Some("/work/demo"), None)];
+        let rows = [row("s1", Some(""), Some("/work/demo"), None)];
 
-        assert_eq!(column(&rendered(&table), REPO), "demo");
+        assert_eq!(column(&rendered(&rows), REPO), "demo");
     }
 
     #[test]
@@ -312,22 +311,22 @@ mod tests {
             ("/work/demo/", "demo"),
             ("demo", "demo"),
         ] {
-            let table = [row("s1", None, Some(cwd), None)];
+            let rows = [row("s1", None, Some(cwd), None)];
 
-            assert_eq!(column(&rendered(&table), REPO), expected, "{cwd:?}");
+            assert_eq!(column(&rendered(&rows), REPO), expected, "{cwd:?}");
         }
     }
 
     #[test]
     fn test_the_repo_is_cut_to_22_characters() {
-        let table = [row(
+        let rows = [row(
             "s1",
             Some("invented-org/invented-report"),
             Some("/work/demo"),
             None,
         )];
 
-        assert_eq!(column(&rendered(&table), REPO), "invented-org/invented-");
+        assert_eq!(column(&rendered(&rows), REPO), "invented-org/invented-");
     }
 
     #[test]
@@ -349,7 +348,7 @@ mod tests {
 
     #[test]
     fn test_the_summary_is_one_line_without_the_whitespace_at_its_ends_cut_to_fifty_characters() {
-        let table = [row(
+        let rows = [row(
             "s1",
             None,
             None,
@@ -359,7 +358,7 @@ mod tests {
         )];
 
         assert_eq!(
-            column(&rendered(&table), SUMMARY),
+            column(&rendered(&rows), SUMMARY),
             "Invented summary of the first Session, long enough"
         );
     }
@@ -452,8 +451,8 @@ s2       | 2026-11-01 | unknown                | gpt-5              |     1 |  0
     }
 
     /// The table of the Session `s1`, billed $1, given the `sessions` rows.
-    fn rendered(table: &[SessionRow]) -> String {
-        render(&breakdown(&[step("s1", "m", 1.0)]), 15, table)
+    fn rendered(rows: &[SessionRow]) -> String {
+        render(&breakdown(&[step("s1", "m", 1.0)]), 15, rows)
     }
 
     /// Cell `index` of the table's last row, without its padding.
