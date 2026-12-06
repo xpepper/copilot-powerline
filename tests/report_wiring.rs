@@ -152,6 +152,24 @@ fn test_report_rejects_status_line_flags() {
     assert!(!sandbox.copilot_dir().join("powerline.toml").exists());
 }
 
+/// Not a test of the report: copies the two fixture databases into the
+/// directory named by `COPILOT_POWERLINE_EXPORT_FIXTURES`, so that
+/// `scripts/compare-cache-report --fixture` can run the reference script on
+/// them. Skipped by `cargo test` unless asked for with `--ignored`.
+#[test]
+#[ignore = "run by scripts/compare-cache-report --fixture"]
+fn export_fixture_dbs() {
+    let dir = PathBuf::from(
+        std::env::var_os("COPILOT_POWERLINE_EXPORT_FIXTURES").expect(
+            "COPILOT_POWERLINE_EXPORT_FIXTURES names the directory to copy the databases to",
+        ),
+    );
+    let sandbox = Sandbox::new();
+
+    std::fs::copy(fixture_db(&sandbox), dir.join("sessions.db")).unwrap();
+    std::fs::copy(step_gap_fixture_db(&sandbox), dir.join("step-gaps.db")).unwrap();
+}
+
 // Helpers.
 
 /// What the reference script `copilot_cache_report.py --days 0`, attached
