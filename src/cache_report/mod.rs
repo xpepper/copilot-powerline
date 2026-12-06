@@ -6,10 +6,11 @@ mod by_model;
 mod by_session;
 mod by_step;
 mod by_step_gap;
+mod one_hour_writes;
 mod steps;
 
 use crate::db;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -49,14 +50,19 @@ pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<Strin
     let sessions = db::read_sessions(db_path)?;
     // Each table ends with a newline, so one more separates the sections by
     // a blank line.
-    Ok(format!(
+    let mut report = format!(
         "Report window: {} | {} steps\n\n{}\n{}\n{}",
         window.label,
         thousands(rows.len()),
         by_model::render(&by_model::breakdown(&steps)),
         by_session::render(&by_session::breakdown(&steps), top, &sessions),
         by_step_gap::render(&by_step_gap::breakdown(&steps))
-    ))
+    );
+    if let Some(section) = one_hour_writes::render(&one_hour_writes::breakdown(&steps), &sessions) {
+        report.push('\n');
+        report.push_str(&section);
+    }
+    Ok(report)
 }
 
 /// The report on the one Session whose id starts with `prefix`, from the
@@ -135,6 +141,37 @@ impl Window {
             label: format!("last {days} days (since {since})"),
             since: Some(since),
         }
+    }
+}
+
+/// One item per Session, in the order each Session first appears, which
+/// sections keep for Sessions that sort as equal.
+struct SessionGroups<'a, T> {
+    items: Vec<T>,
+    indexes: HashMap<&'a str, usize>,
+}
+
+impl<'a, T> SessionGroups<'a, T> {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            indexes: HashMap::new(),
+        }
+    }
+
+    /// The item of the Session `session_id`, made with `new` the first time
+    /// the Session appears.
+    fn entry(&mut self, session_id: &'a str, new: impl FnOnce() -> T) -> &mut T {
+        let index = *self.indexes.entry(session_id).or_insert_with(|| {
+            self.items.push(new());
+            self.items.len() - 1
+        });
+        &mut self.items[index]
+    }
+
+    /// The items, in the order their Sessions first appeared.
+    fn into_vec(self) -> Vec<T> {
+        self.items
     }
 }
 
