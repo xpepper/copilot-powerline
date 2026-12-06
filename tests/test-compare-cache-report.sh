@@ -329,6 +329,16 @@ test_session_mode_compares_the_window_section_1_and_every_step_line() {
   assert_output_has 'drill-down: Session, 5 totals, 3 Steps x 9 columns'
 }
 
+test_session_mode_says_1_step_for_a_drill_down_of_one_step() {
+  reference_session_output | grep -v '^  #  [47] ' >"$work/reference.txt"
+  report_session_output | grep -v '^  #  [47] ' >"$work/report.txt"
+
+  run_compare --session 1a2b
+  assert_succeeds
+  assert_output_has 'drill-down: Session, 5 totals, 1 Step x 9 columns'
+  assert_output_lacks '1 Steps'
+}
+
 test_session_mode_runs_both_tools_with_and_without_every_step() {
   reference_session_output >"$work/reference.txt"
   report_session_output >"$work/report.txt"
