@@ -147,7 +147,7 @@ impl PremiumSnapshot {
 pub fn parse_user_response(json: &str) -> Option<CycleUsage> {
     let response: UserResponse = serde_json::from_str(json).ok()?;
     let reset_date = response.quota_reset_date?;
-    // The cycle resets on the 1st of a month, like the script's jq filter.
+    // The cycle resets on the 1st of a month.
     if !reset_date.ends_with("-01") {
         return None;
     }
