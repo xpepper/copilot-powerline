@@ -461,7 +461,7 @@ fn fixture_db(sandbox: &Sandbox) -> PathBuf {
         "INSERT INTO sessions (id, cwd, repository, summary) VALUES
             ('s1', '/work/demo', 'invented-org/invented-report',
              '  Invented summary of the first Session, long enough\nto be cut off at fifty characters\n'),
-            ('s2', '/home/ada/invented-app/', NULL, NULL)",
+            ('s2', '/work/ada/invented-app/', NULL, NULL)",
         [],
     )
     .unwrap();
