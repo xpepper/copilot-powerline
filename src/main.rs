@@ -131,7 +131,7 @@ fn main() {
             .db
             .or_else(db::default_db_path)
             .unwrap_or_else(|| PathBuf::from("session-store.db"));
-        match cache_report::run(&db_path, args.days, github::current_timestamp()) {
+        match cache_report::run(&db_path, args.days, args.top, github::current_timestamp()) {
             Ok(report) => print!("{report}"),
             Err(message) => {
                 eprintln!("{message}");

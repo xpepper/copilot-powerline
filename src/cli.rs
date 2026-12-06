@@ -65,8 +65,8 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Print the Cache Cost Report: spend by model, what the Prompt Cache
-    /// saved against the No-Cache Price, and the Prefix Loss Cost
+    /// Print the Cache Cost Report: spend by model and by Session, what the
+    /// Prompt Cache saved against the No-Cache Price, and the Prefix Loss Cost
     Report(ReportArgs),
 }
 
@@ -75,6 +75,10 @@ pub struct ReportArgs {
     /// Report on the last N days (0 for all history)
     #[arg(long, value_name = "N", default_value_t = 30)]
     pub days: u32,
+
+    /// List the N most expensive Sessions
+    #[arg(long, value_name = "N", default_value_t = 15)]
+    pub top: usize,
 
     /// Copilot's session database, opened read-only [default: ~/.copilot/session-store.db]
     #[arg(long, value_name = "PATH")]

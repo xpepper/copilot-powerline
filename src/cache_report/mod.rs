@@ -3,6 +3,7 @@
 //! Cache.
 
 mod by_model;
+mod by_session;
 mod steps;
 
 use crate::db;
@@ -10,8 +11,9 @@ use std::path::Path;
 
 /// The report on the Steps of the last `days` days before `now_secs` (Unix
 /// seconds), or of all history when `days` is 0, read from the database at
-/// `db_path`. Returns the text to print, or the error to report.
-pub fn run(db_path: &Path, days: u32, now_secs: u64) -> Result<String, String> {
+/// `db_path`. It lists the `top` most expensive Sessions. Returns the text to
+/// print, or the error to report.
+pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<String, String> {
     if !db_path.exists() {
         return Err(format!("Database not found: {}", db_path.display()));
     }
@@ -21,11 +23,15 @@ pub fn run(db_path: &Path, days: u32, now_secs: u64) -> Result<String, String> {
         return Ok(format!("No usage rows found for {}.\n", window.label));
     }
     let steps = steps::price_steps(&rows)?;
+    let sessions = db::read_sessions(db_path)?;
+    // Each table ends with a newline, so one more separates the sections by
+    // a blank line.
     Ok(format!(
-        "Report window: {} | {} steps\n\n{}",
+        "Report window: {} | {} steps\n\n{}\n{}",
         window.label,
         thousands(rows.len()),
-        by_model::render(&by_model::breakdown(&steps))
+        by_model::render(&by_model::breakdown(&steps)),
+        by_session::render(&by_session::breakdown(&steps), top, &sessions)
     ))
 }
 
@@ -96,7 +102,7 @@ mod tests {
 
     #[test]
     fn test_a_missing_database_is_an_error() {
-        let error = run(Path::new("/no/such/session-store.db"), 30, 0).unwrap_err();
+        let error = run(Path::new("/no/such/session-store.db"), 30, 15, 0).unwrap_err();
 
         assert_eq!(error, "Database not found: /no/such/session-store.db");
     }

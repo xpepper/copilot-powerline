@@ -10,14 +10,23 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 #[test]
-fn test_report_prints_the_breakdown_by_model() {
+fn test_report_prints_the_breakdown_by_model_and_the_most_expensive_sessions() {
     let sandbox = Sandbox::new();
-    let db = fixture_db(&sandbox);
 
-    let output = sandbox.run(&["report", "--days", "0", "--db", db.to_str().unwrap()]);
+    assert_eq!(
+        report_of_fixture(&sandbox, &[]),
+        format!("{EXPECTED_BY_MODEL}\n{EXPECTED_BY_SESSION}")
+    );
+}
 
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), EXPECTED_BREAKDOWN);
+#[test]
+fn test_report_lists_the_most_expensive_sessions_asked_for() {
+    let sandbox = Sandbox::new();
+
+    assert_eq!(
+        report_of_fixture(&sandbox, &["--top", "2"]),
+        format!("{EXPECTED_BY_MODEL}\n{EXPECTED_TOP_2}")
+    );
 }
 
 #[test]
@@ -135,12 +144,12 @@ fn test_report_rejects_status_line_flags() {
 
 // Helpers.
 
-/// What the reference script `copilot_cache_report.py --days 0` prints
-/// as section 1 for `fixture_db`, in the glossary's words: `steps` and
-/// `Steps` for `model calls` and `Calls`, and `NoCache$`, `Losses` and
-/// `Loss$` for `0%Cache$`, `Misses` and `Miss+$`.
-const EXPECTED_BREAKDOWN: &str = "\
-Report window: all history | 16 steps
+/// What the reference script `copilot_cache_report.py --days 0`, attached
+/// to #204, prints as section 1 for `fixture_db`, in the glossary's words:
+/// `steps` and `Steps` for `model calls` and `Calls`, and `NoCache$`,
+/// `Losses` and `Loss$` for `0%Cache$`, `Misses` and `Miss+$`.
+const EXPECTED_BY_MODEL: &str = "\
+Report window: all history | 19 steps
 
 === 1. BREAKDOWN BY MODEL ===
 Model                | Steps |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  Actual$ |  NoCache$ |   Saved$ | Losses |   Loss$
@@ -148,8 +157,33 @@ Model                | Steps |  Hit% |  Input$ |  Write$ |   Read$ |    Out$ |  
 claude-large         |     8 | 21.0% |    0.64 |    1.27 |    0.04 |    0.22 |     2.17 |      2.17 |     0.01 |      3 |    0.73
 gpt-medium           |     3 | 22.9% |    0.15 |    0.00 |    0.00 |    0.04 |     0.20 |      0.24 |     0.04 |      1 |    0.05
 gemini-small         |     5 | 28.0% |    0.20 |    0.00 |    0.02 |    0.03 |     0.14 |      0.31 |     0.16 |      2 |    0.04
+invented-large-v2    |     2 |  0.0% |    0.06 |    0.00 |    0.00 |    0.03 |     0.08 |      0.08 |     0.00 |      1 |    0.03
+tiny                 |     1 |  0.0% |    0.01 |    0.00 |    0.00 |    0.00 |     0.01 |      0.01 |     0.00 |      0 |    0.00
 ---------------------------------------------------------------------------------------------------------------------------------
-TOTAL                |    16 | 22.5% |    0.99 |    1.27 |    0.07 |    0.29 |     2.51 |      2.72 |     0.21 |      6 |    0.82
+TOTAL                |    19 | 21.8% |    1.06 |    1.27 |    0.07 |    0.32 |     2.60 |      2.81 |     0.21 |      7 |    0.85
+";
+
+/// What the reference script prints as section 2 for `fixture_db`, in the
+/// glossary's words: `Steps` for `Calls`, and `NoCache$`, `Losses` and
+/// `Loss$` for `0%C$`, `Miss` and `Miss+$`. The No-Cache Price and Prefix
+/// Loss columns are three characters wider, the length the new words need.
+/// A Session without a summary ends its row with the separator's space.
+const EXPECTED_BY_SESSION: &str = "\
+=== 2. TOP 15 MOST EXPENSIVE SESSIONS ===
+Session  | Date       | Repo                   | Model              | Steps |  Hit% |  In+Wr$ |  Read$ |   Out$ | Actual$ | NoCache$ | Losses |  Loss$ | Summary
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+s1       | 2026-11-01 | invented-org/invented- | claude-large       |     8 | 21.0% |    1.91 |   0.04 |   0.22 |    2.17 |     2.17 |      3 |   0.73 | Invented summary of the first Session, long enough
+s2       | 2026-11-02 | invented-app           | gemini-small+1     |     8 | 24.8% |    0.35 |   0.02 |   0.07 |    0.34 |     0.54 |      3 |   0.09 |\x20
+c3d4e5f6 | 2026-11-03 | unknown                | invented-large-+1  |     3 |  0.0% |    0.07 |   0.00 |   0.03 |    0.09 |     0.09 |      1 |   0.03 |\x20
+";
+
+/// What the reference script prints as section 2 with `--top 2`.
+const EXPECTED_TOP_2: &str = "\
+=== 2. TOP 2 MOST EXPENSIVE SESSIONS ===
+Session  | Date       | Repo                   | Model              | Steps |  Hit% |  In+Wr$ |  Read$ |   Out$ | Actual$ | NoCache$ | Losses |  Loss$ | Summary
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+s1       | 2026-11-01 | invented-org/invented- | claude-large       |     8 | 21.0% |    1.91 |   0.04 |   0.22 |    2.17 |     2.17 |      3 |   0.73 | Invented summary of the first Session, long enough
+s2       | 2026-11-02 | invented-app           | gemini-small+1     |     8 | 24.8% |    0.35 |   0.02 |   0.07 |    0.34 |     0.54 |      3 |   0.09 |\x20
 ";
 
 /// Rates in nano AIU per million tokens, as Copilot records them.
@@ -203,8 +237,10 @@ impl Rates {
     }
 }
 
-/// A database of invented Steps over two Sessions, three models and a
-/// sub-agent, with Prefix Losses paid at each of the three rates.
+/// A database of invented Steps over three Sessions, five models and a
+/// sub-agent, with Prefix Losses paid at each of the three rates. The first
+/// Session has a repository, the second only a working directory, and the
+/// third no `sessions` row.
 fn fixture_db(sandbox: &Sandbox) -> PathBuf {
     let path = sandbox.home().join("fixture.db");
     let conn = create_usage_db(&path);
@@ -388,22 +424,65 @@ fn fixture_db(sandbox: &Sandbox) -> PathBuf {
             total: None,
             tokens: SMALL.tokens(&[("input", 5_000), ("cache_read", 25_000), ("output", 100)]),
         },
+        // Session c3d4e5f6-…: two models, the one with more Steps named first.
+        // Its third Step is a Prefix Loss paid at the input rate.
+        Step {
+            created_at: "2026-11-03T08:00:00.000Z",
+            session: "c3d4e5f6-0000-4000-8000-000000000003",
+            agent: None,
+            model: "invented-large-v2",
+            initiator: "user",
+            total: None,
+            tokens: SMALL.tokens(&[("input", 10_000), ("output", 500)]),
+        },
+        Step {
+            created_at: "2026-11-03T08:01:00.000Z",
+            session: "c3d4e5f6-0000-4000-8000-000000000003",
+            agent: None,
+            model: "tiny",
+            initiator: "agent",
+            total: None,
+            tokens: SMALL.tokens(&[("input", 2_000), ("output", 100)]),
+        },
+        Step {
+            created_at: "2026-11-03T08:02:00.000Z",
+            session: "c3d4e5f6-0000-4000-8000-000000000003",
+            agent: None,
+            model: "invented-large-v2",
+            initiator: "agent",
+            total: None,
+            tokens: SMALL.tokens(&[("input", 10_000), ("output", 500)]),
+        },
     ];
     for step in &steps {
         step.insert(&conn);
     }
-    for session in ["s1", "s2"] {
-        conn.execute(
-            "INSERT INTO sessions (id, cwd, summary) VALUES (?1, '/work/demo', 'Invented')",
-            [session],
-        )
-        .unwrap();
-    }
+    conn.execute(
+        "INSERT INTO sessions (id, cwd, repository, summary) VALUES
+            ('s1', '/work/demo', 'invented-org/invented-report',
+             '  Invented summary of the first Session, long enough\nto be cut off at fifty characters\n'),
+            ('s2', '/work/ada/invented-app/', NULL, NULL)",
+        [],
+    )
+    .unwrap();
     path
 }
 
+/// What `report --days 0` prints for a fresh `fixture_db`, run with `args`,
+/// once it succeeded.
+fn report_of_fixture(sandbox: &Sandbox, args: &[&str]) -> String {
+    let db = fixture_db(sandbox);
+    let mut command = vec!["report", "--days", "0"];
+    command.extend_from_slice(args);
+    command.extend(["--db", db.to_str().unwrap()]);
+    let output = sandbox.run(&command);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    stdout(&output)
+}
+
 /// Creates the tables the report reads, with the columns of Copilot's own
-/// schema that it uses, plus `sessions` for the reference script.
+/// schema that it uses.
 fn create_usage_db(path: &Path) -> Connection {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let conn = Connection::open(path).unwrap();
