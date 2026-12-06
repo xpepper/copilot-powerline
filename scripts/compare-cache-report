@@ -1,0 +1,311 @@
+#!/usr/bin/env bash
+# Compares the Cache Cost Report of `copilot-powerline report` with the
+# reference script from #204 (tests/fixtures/copilot_cache_report.py) on one
+# database, cell by cell, and exits 1 when they differ.
+#
+#   scripts/compare-cache-report [--days N] [--top N] [--db PATH] [--bin PATH]
+#   scripts/compare-cache-report --fixture [--top N] [--bin PATH]
+#
+# Without --db it reads the real ~/.copilot/session-store.db. Both tools open
+# it read-only, and this script never copies it. It never prints the Repo or
+# Summary of a session: those cells only say that they differ.
+#
+# With --fixture it compares the invented databases of tests/report_wiring.rs
+# instead, over all history. `cargo test ... export_fixture_dbs` copies them
+# out of the test's throwaway HOME first.
+#
+# It builds the debug binary unless --bin names one. If the report lacks a
+# section that the source has, the binary may be stale (cargo can reuse an old
+# one in some sandboxes): run `cargo clean -p copilot-powerline` and try again.
+#
+# A new section of the report is compared once it has an entry in SECTIONS in
+# the comparer below, with the headers the report renames. Until then the
+# script says so, and it fails when the report prints a section it does not
+# know.
+#
+# Needs uv: the reference script and the comparer both run with it.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+reference="$root/tests/fixtures/copilot_cache_report.py"
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: scripts/compare-cache-report [--days N] [--top N] [--db PATH] [--bin PATH]
+       scripts/compare-cache-report --fixture [--top N] [--bin PATH]
+USAGE
+  exit 2
+}
+
+usage_error() {
+  echo "$1" >&2
+  usage
+}
+
+number_or_usage() {
+  [[ "$1" =~ ^[0-9]+$ ]] || usage_error "not a number: $1"
+}
+
+days=""
+top=""
+db=""
+bin=""
+fixture=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fixture)
+      fixture=1
+      shift
+      continue
+      ;;
+    --days | --top | --db | --bin) ;;
+    *) usage_error "unknown argument: $1" ;;
+  esac
+  [ $# -ge 2 ] || usage_error "$1 needs a value"
+  case "$1" in
+    --days) number_or_usage "$2"; days="$2" ;;
+    --top) number_or_usage "$2"; top="$2" ;;
+    --db) db="$2" ;;
+    --bin) bin="$2" ;;
+  esac
+  shift 2
+done
+
+if [ "$fixture" -eq 1 ]; then
+  [ -z "$db" ] || usage_error "--fixture and --db cannot be combined"
+  [ -z "$days" ] || usage_error "--fixture always compares all history, so it takes no --days"
+  days=0
+else
+  db="${db:-$HOME/.copilot/session-store.db}"
+  if [ ! -f "$db" ]; then
+    echo "Database not found: $db" >&2
+    exit 1
+  fi
+fi
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/compare-cache-report.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+if [ -z "$bin" ]; then
+  (cd "$root" && cargo build --quiet)
+  bin="$root/target/debug/copilot-powerline"
+fi
+
+# Runs both tools, back to back, on the database $1 and compares the output.
+compare() {
+  local flags=() status=0
+  [ -z "$days" ] || flags+=(--days "$days")
+  [ -z "$top" ] || flags+=(--top "$top")
+  flags+=(--db "$1")
+
+  uv run --script "$reference" "${flags[@]}" >"$work/reference.out" 2>"$work/reference.err" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "the reference script failed (exit $status):" >&2
+    cat "$work/reference.err" >&2
+    return 1
+  fi
+  "$bin" report "${flags[@]}" >"$work/report.out" 2>"$work/report.err" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "copilot-powerline report failed (exit $status):" >&2
+    cat "$work/report.err" >&2
+    return 1
+  fi
+  compare_tables "$work/reference.out" "$work/report.out" "${top:-15}"
+}
+
+# Compares the two outputs: the window line, then every section in SECTIONS,
+# cell by cell, over the cells with trimmed spaces.
+compare_tables() {
+  uv run --no-project --quiet python -I - "$@" <<'PYTHON'
+import re
+import sys
+
+reference_path, report_path, top = sys.argv[1], sys.argv[2], int(sys.argv[3])
+
+# The sections that the report prints, by number: each one's title in the
+# reference and in the report, the headers that the report renames, and the
+# columns that hold text from the database. Those are never printed.
+SECTIONS = {
+    1: {
+        "reference_title": "BREAKDOWN BY MODEL",
+        "title": "BREAKDOWN BY MODEL",
+        "renames": {"Calls": "Steps", "0%Cache$": "NoCache$", "Misses": "Losses", "Miss+$": "Loss$"},
+        "hidden": (),
+    },
+    2: {
+        "reference_title": f"TOP {top} MOST EXPENSIVE SESSIONS",
+        "title": f"TOP {top} MOST EXPENSIVE SESSIONS",
+        "renames": {"Calls": "Steps", "0%C$": "NoCache$", "Miss": "Losses", "Miss+$": "Loss$"},
+        "hidden": ("Repo", "Summary"),
+    },
+    3: {
+        "reference_title": "PREFIX-MISS RATE BY IDLE GAP (>=10K CONTEXT, <50% PREFIX RETAINED)",
+        "title": "PREFIX LOSS RATE BY STEP GAP (PROMPTS OF >=10K TOKENS)",
+        "renames": {
+            f"{bucket} (miss/tot)": f"{bucket} (losses/steps)"
+            for bucket in ("0-5m", "5-30m", "30-60m", ">60m")
+        },
+        "hidden": (),
+    },
+}
+
+WINDOW = re.compile(r"^Report window: (.+?) \| ([\d,]+) (?:model calls|steps)$")
+SECTION = re.compile(r"^=== (\d+)\. (.*) ===$")
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def parse(text):
+    """The window (its text without the cutoff time, and the step count) and
+    the lines of each section by number."""
+    window = None
+    sections = {}
+    current = None
+    for line in text.splitlines():
+        window_line = WINDOW.match(line)
+        section_line = SECTION.match(line)
+        if window_line and window is None:
+            window = (re.sub(r" \(since [^)]*\)$", "", window_line.group(1)), window_line.group(2))
+        elif section_line:
+            current = {"title": section_line.group(2), "lines": []}
+            sections[int(section_line.group(1))] = current
+        elif not line.strip():
+            current = None
+        elif current is not None:
+            current["lines"].append(line)
+    return window, sections
+
+
+def table(lines):
+    """The header cells and the rows of cells. A row is split into as many
+    cells as the header has, because the last column may hold a pipe."""
+    rows = [line for line in lines if set(line.strip()) != {"-"}]
+    if not rows:
+        return [], []
+    header = [cell.strip() for cell in rows[0].split("|")]
+    body = [[cell.strip() for cell in row.split("|", len(header) - 1)] for row in rows[1:]]
+    return header, body
+
+
+def compare_section(number, spec, reference, report, problems):
+    """Adds what differs in one section to problems; returns its (rows, columns)."""
+    if reference["title"] != spec["reference_title"]:
+        problems.append(f"section {number}: the reference title is {reference['title']!r}, the script expects {spec['reference_title']!r}")
+    if report["title"] != spec["title"]:
+        problems.append(f"section {number}: the report title is {report['title']!r}, the script expects {spec['title']!r}")
+    reference_header, reference_rows = table(reference["lines"])
+    header, rows = table(report["lines"])
+    expected_header = [spec["renames"].get(cell, cell) for cell in reference_header]
+    if len(expected_header) != len(header):
+        problems.append(f"section {number}, header: reference has {len(expected_header)} columns, report has {len(header)}")
+        return None
+    mismatched = [i for i, (want, got) in enumerate(zip(expected_header, header)) if want != got]
+    for i in mismatched:
+        problems.append(f"section {number}, header column {i + 1}: reference {reference_header[i]} (expected {expected_header[i]}), report {header[i]}")
+    if mismatched:
+        return None
+    if len(reference_rows) != len(rows):
+        problems.append(f"section {number}: reference has {len(reference_rows)} rows, report has {len(rows)}")
+        return None
+    for want_row, got_row in zip(reference_rows, rows):
+        label = want_row[0]
+        if len(want_row) != len(header) or len(got_row) != len(header):
+            problems.append(f"section {number}, row {label}: a row has fewer cells than the {len(header)} columns")
+            continue
+        for column, want, got in zip(header, want_row, got_row):
+            if want == got:
+                continue
+            where = f"section {number}, row {label}, column {column}"
+            if column in spec["hidden"]:
+                problems.append(f"{where}: differs (values not shown)")
+            else:
+                problems.append(f"{where}: reference {want}, report {got}")
+    return len(rows), len(header)
+
+
+def main():
+    reference_window, reference_sections = parse(read(reference_path))
+    report_window, report_sections = parse(read(report_path))
+    if reference_window is None:
+        sys.exit("nothing to compare: the reference output has no window line (it is empty, or no rows are in the window)")
+    if report_window is None:
+        sys.exit("the report output has no window line (it is empty, or it found no rows)")
+
+    problems = []
+    if reference_window[0] != report_window[0]:
+        problems.append(f"window: reference {reference_window[0]}, report {report_window[0]}")
+    if reference_window[1] != report_window[1]:
+        problems.append(f"steps in the window: reference {reference_window[1]}, report {report_window[1]}")
+
+    compared = []
+    for number, spec in SECTIONS.items():
+        reference, report = reference_sections.get(number), report_sections.get(number)
+        if reference is None:
+            problems.append(f"the reference has no section {number} ({spec['reference_title']})")
+        elif report is None:
+            problems.append(
+                f"the report has no section {number} ({spec['title']}); a stale binary can cause this: "
+                "run cargo clean -p copilot-powerline, then compare again"
+            )
+        else:
+            size = compare_section(number, spec, reference, report, problems)
+            if size:
+                compared.append(f"section {number}: {size[0]} rows x {size[1]} columns")
+
+    for number, report in report_sections.items():
+        if number not in SECTIONS:
+            problems.append(f"the report has section {number} ({report['title']}), which the script does not compare: add it to SECTIONS")
+    notes = [
+        f"not compared: section {number} ({reference['title']})"
+        for number, reference in reference_sections.items()
+        if number not in SECTIONS and number not in report_sections
+    ]
+
+    if problems:
+        print("DIFFERENT:", file=sys.stderr)
+        for problem in problems:
+            print(f"  {problem}", file=sys.stderr)
+        for note in notes:
+            print(f"  {note}", file=sys.stderr)
+        sys.exit(1)
+    print(f"OK: {report_window[1]} steps ({report_window[0]})")
+    for line in compared + notes:
+        print(f"  {line}")
+
+
+main()
+PYTHON
+}
+
+if [ "$fixture" -eq 0 ]; then
+  compare "$db"
+  exit
+fi
+
+export_dir="$work/fixtures"
+mkdir -p "$export_dir"
+if ! (cd "$root" && COPILOT_POWERLINE_EXPORT_FIXTURES="$export_dir" cargo test --quiet --test report_wiring export_fixture_dbs -- --ignored) >"$work/export.log" 2>&1; then
+  cat "$work/export.log" >&2
+  echo "the export test failed" >&2
+  exit 1
+fi
+fixtures=("$export_dir"/*.db)
+if [ ! -e "${fixtures[0]}" ]; then
+  cat "$work/export.log" >&2
+  echo "the export test wrote no database to $export_dir" >&2
+  exit 1
+fi
+
+failed=0
+for fixture_db in "${fixtures[@]}"; do
+  if compare "$fixture_db"; then
+    echo "fixture $(basename "$fixture_db"): OK"
+  else
+    echo "fixture $(basename "$fixture_db"): DIFFERENT"
+    failed=1
+  fi
+done
+exit "$failed"
