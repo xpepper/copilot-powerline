@@ -56,7 +56,7 @@ For implementation steps when adding a segment, see the [segment guide](docs/add
 
 ## 5. Development & Verification Workflow
 
-Always follow test-first development for behavioural changes.
+Always follow test-first development for behavioural changes. The crate has no library target: run unit tests with `cargo test --bin copilot-powerline <filter>` and one wiring file with `cargo test --test report_wiring`.
 
 Run the checks defined in [the CI workflow](.github/workflows/ci.yml), the source of truth for formatting, linting (including compiler warnings), tests, packaging, and release builds. Before committing a Rust change, run `scripts/check` (formatting, clippy with warnings as errors, and tests, the gates CI enforces). Then run `cargo build --release`, in place of CI's `--verbose` forms, so the build summary stays readable.
 
@@ -69,6 +69,8 @@ echo '{"context_window":{"current_context_tokens":0,"displayed_context_limit":20
 # Test style and theme overrides
 echo '{"context_window":{"current_context_tokens":120000,"displayed_context_limit":200000,"current_context_used_percentage":60},"ai_used":{"total_nano_aiu":500000000000}}' | cargo run -- --style capsule --theme nord
 ```
+
+Verify in this order, so a review fix never forces a second `scripts/mutants-diff` run: targeted tests, then `/code-review`, then ask the user to run any review that only they can start (such as `/duplication-review`) and wait for it, then `scripts/check`, `cargo build --release` and `scripts/mutants-diff` once, last.
 
 Before pushing a PR branch that changes Rust code, run `scripts/mutants-diff`; kill every MISSED mutant with a test, or exclude it in [.cargo/mutants.toml](.cargo/mutants.toml) with the reason.
 
