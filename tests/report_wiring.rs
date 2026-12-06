@@ -53,6 +53,10 @@ fn test_report_without_one_hour_cache_writes_leaves_their_section_out() {
 
     assert!(report.contains("=== 3."), "{report}");
     assert!(!report.contains("=== 4."), "{report}");
+    assert!(
+        report.ends_with("| -\n") && !report.ends_with("\n\n"),
+        "the report ends with the last row of section 3: {report}"
+    );
 }
 
 #[test]

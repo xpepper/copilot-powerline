@@ -58,10 +58,9 @@ pub fn run(db_path: &Path, days: u32, top: usize, now_secs: u64) -> Result<Strin
         by_session::render(&by_session::breakdown(&steps), top, &sessions),
         by_step_gap::render(&by_step_gap::breakdown(&steps))
     );
-    let one_hour_writes = one_hour_writes::render(&one_hour_writes::breakdown(&steps), &sessions);
-    if !one_hour_writes.is_empty() {
+    if let Some(section) = one_hour_writes::render(&one_hour_writes::breakdown(&steps), &sessions) {
         report.push('\n');
-        report.push_str(&one_hour_writes);
+        report.push_str(&section);
     }
     Ok(report)
 }

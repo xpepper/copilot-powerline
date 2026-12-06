@@ -17,25 +17,24 @@ pub struct OneHourWrites {
     /// How many Steps wrote 1-hour entries.
     pub steps: u64,
     pub tokens: i64,
-    pub usd: f64,
+    pub cost_usd: f64,
 }
 
 /// The 1-hour cache writes of each Session that has any.
 pub fn breakdown(steps: &[PricedStep]) -> Vec<OneHourWrites> {
     let mut sessions: Vec<OneHourWrites> = Vec::new();
+    let mut indexes: HashMap<&str, usize> = HashMap::new();
     for step in steps.iter().filter(|step| step.cache_write_1h_tokens > 0) {
-        let index = match sessions
-            .iter()
-            .position(|session| session.session_id == step.session_id)
-        {
-            Some(index) => index,
+        let index = match indexes.get(step.session_id.as_str()) {
+            Some(&index) => index,
             None => {
+                indexes.insert(&step.session_id, sessions.len());
                 sessions.push(OneHourWrites {
                     session_id: step.session_id.clone(),
                     models: Vec::new(),
                     steps: 0,
                     tokens: 0,
-                    usd: 0.0,
+                    cost_usd: 0.0,
                 });
                 sessions.len() - 1
             }
@@ -46,20 +45,20 @@ pub fn breakdown(steps: &[PricedStep]) -> Vec<OneHourWrites> {
         }
         session.steps += 1;
         session.tokens += step.cache_write_1h_tokens;
-        session.usd += step.cache_write_1h_usd;
+        session.cost_usd += step.cache_write_1h_usd;
     }
     // A stable sort keeps Sessions of equal cost in the order they first
     // appear.
-    sessions.sort_by(|a, b| b.usd.total_cmp(&a.usd));
+    sessions.sort_by(|a, b| b.cost_usd.total_cmp(&a.cost_usd));
     sessions
 }
 
-/// The section's text, or nothing when no Session wrote 1-hour entries.
+/// The section's text, or `None` when no Session wrote 1-hour entries.
 /// `rows` holds the `sessions` rows, which name each Session's repository
 /// and summary.
-pub fn render(sessions: &[OneHourWrites], rows: &[SessionRow]) -> String {
+pub fn render(sessions: &[OneHourWrites], rows: &[SessionRow]) -> Option<String> {
     if sessions.is_empty() {
-        return String::new();
+        return None;
     }
     let mut section = "=== 4. SESSIONS WITH cache_write_1h ===\n".to_string();
     let by_id: HashMap<&str, &SessionRow> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
@@ -74,11 +73,11 @@ pub fn render(sessions: &[OneHourWrites], rows: &[SessionRow]) -> String {
             session.models.join(","),
             session.steps,
             thousands(session.tokens),
-            session.usd,
+            session.cost_usd,
             summary(row)
         );
     }
-    section
+    Some(section)
 }
 
 #[cfg(test)]
@@ -100,7 +99,7 @@ mod tests {
                 models: vec!["claude-sonnet-4.6".to_string()],
                 steps: 2,
                 tokens: 3_500,
-                usd: 0.75,
+                cost_usd: 0.75,
             }]
         );
     }
@@ -153,7 +152,7 @@ mod tests {
         }];
 
         assert_eq!(
-            render(&sessions, &rows),
+            render(&sessions, &rows).unwrap(),
             "\
 === 4. SESSIONS WITH cache_write_1h ===
 s2       | unknown                  | models=claude-opus-4.6 | steps=1 | tokens=2,000 | cost=$1.50 |\x20
@@ -164,7 +163,7 @@ c3d4e5f6 | invented-org/invented-re | models=claude-sonnet-4.6 | steps=1 | token
 
     #[test]
     fn test_renders_nothing_without_sessions() {
-        assert_eq!(render(&[], &[]), "");
+        assert_eq!(render(&[], &[]), None);
     }
 
     // Helpers.
