@@ -12,13 +12,9 @@ use std::process::Output;
 #[test]
 fn test_report_prints_the_breakdown_by_model_and_the_most_expensive_sessions() {
     let sandbox = Sandbox::new();
-    let db = fixture_db(&sandbox);
 
-    let output = sandbox.run(&["report", "--days", "0", "--db", db.to_str().unwrap()]);
-
-    assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
-        stdout(&output),
+        report_of_fixture(&sandbox, &[]),
         format!("{EXPECTED_BY_MODEL}\n{EXPECTED_BY_SESSION}")
     );
 }
@@ -26,21 +22,9 @@ fn test_report_prints_the_breakdown_by_model_and_the_most_expensive_sessions() {
 #[test]
 fn test_report_lists_the_most_expensive_sessions_asked_for() {
     let sandbox = Sandbox::new();
-    let db = fixture_db(&sandbox);
 
-    let output = sandbox.run(&[
-        "report",
-        "--days",
-        "0",
-        "--top",
-        "2",
-        "--db",
-        db.to_str().unwrap(),
-    ]);
-
-    assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
-        stdout(&output),
+        report_of_fixture(&sandbox, &["--top", "2"]),
         format!("{EXPECTED_BY_MODEL}\n{EXPECTED_TOP_2}")
     );
 }
@@ -160,10 +144,10 @@ fn test_report_rejects_status_line_flags() {
 
 // Helpers.
 
-/// What the reference script `copilot_cache_report.py --days 0` prints
-/// as section 1 for `fixture_db`, in the glossary's words: `steps` and
-/// `Steps` for `model calls` and `Calls`, and `NoCache$`, `Losses` and
-/// `Loss$` for `0%Cache$`, `Misses` and `Miss+$`.
+/// What the reference script `copilot_cache_report.py --days 0`, attached
+/// to #204, prints as section 1 for `fixture_db`, in the glossary's words:
+/// `steps` and `Steps` for `model calls` and `Calls`, and `NoCache$`,
+/// `Losses` and `Loss$` for `0%Cache$`, `Misses` and `Miss+$`.
 const EXPECTED_BY_MODEL: &str = "\
 Report window: all history | 19 steps
 
@@ -193,7 +177,7 @@ s2       | 2026-11-02 | invented-app           | gemini-small+1     |     8 | 24
 c3d4e5f6 | 2026-11-03 | unknown                | invented-large-+1  |     3 |  0.0% |    0.07 |   0.00 |   0.03 |    0.09 |     0.09 |      1 |   0.03 |\x20
 ";
 
-/// Section 2 as the reference script prints it with `--top 2`.
+/// What the reference script prints as section 2 with `--top 2`.
 const EXPECTED_TOP_2: &str = "\
 === 2. TOP 2 MOST EXPENSIVE SESSIONS ===
 Session  | Date       | Repo                   | Model              | Steps |  Hit% |  In+Wr$ |  Read$ |   Out$ | Actual$ | NoCache$ | Losses |  Loss$ | Summary
@@ -482,6 +466,19 @@ fn fixture_db(sandbox: &Sandbox) -> PathBuf {
     )
     .unwrap();
     path
+}
+
+/// What `report --days 0` prints for a fresh `fixture_db`, run with `args`,
+/// once it succeeded.
+fn report_of_fixture(sandbox: &Sandbox, args: &[&str]) -> String {
+    let db = fixture_db(sandbox);
+    let mut command = vec!["report", "--days", "0"];
+    command.extend_from_slice(args);
+    command.extend(["--db", db.to_str().unwrap()]);
+    let output = sandbox.run(&command);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    stdout(&output)
 }
 
 /// Creates the tables the report reads, with the columns of Copilot's own

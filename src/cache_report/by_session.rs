@@ -206,11 +206,7 @@ mod tests {
 
     #[test]
     fn test_lists_sessions_by_actual_price_highest_first() {
-        let sessions = breakdown(&[
-            step("cheap", "m", 1.0),
-            step("dear", "m", 9.0),
-            step("middle", "m", 4.0),
-        ]);
+        let sessions = three_sessions_out_of_price_order();
 
         assert_eq!(ids(&sessions), ["dear", "middle", "cheap"]);
     }
@@ -228,11 +224,7 @@ mod tests {
 
     #[test]
     fn test_lists_at_most_the_top_sessions_asked_for() {
-        let sessions = breakdown(&[
-            step("cheap", "m", 1.0),
-            step("dear", "m", 9.0),
-            step("middle", "m", 4.0),
-        ]);
+        let sessions = three_sessions_out_of_price_order();
 
         let two = render(&sessions, 2, &[]);
 
@@ -419,6 +411,16 @@ s2       | 2026-11-01 | unknown                | gpt-5              |     1 |  0
     fn at(mut step: PricedStep, created_at: Option<&str>) -> PricedStep {
         step.created_at = created_at.map(str::to_string);
         step
+    }
+
+    /// The Sessions `cheap`, `dear` and `middle`, billed $1, $9 and $4 and
+    /// read in that order, so they are not yet in price order.
+    fn three_sessions_out_of_price_order() -> Vec<SessionFigures> {
+        breakdown(&[
+            step("cheap", "m", 1.0),
+            step("dear", "m", 9.0),
+            step("middle", "m", 4.0),
+        ])
     }
 
     /// A `sessions` row.
