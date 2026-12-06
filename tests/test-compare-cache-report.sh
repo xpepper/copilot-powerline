@@ -178,8 +178,8 @@ test_flags_that_are_not_given_are_left_to_the_tools_defaults() {
 
   run_compare
   assert_succeeds
-  assert_calls "reference --db $work/home/.copilot/session-store.db
-report report --db $work/home/.copilot/session-store.db"
+  assert_calls "reference --db $work/profile/.copilot/session-store.db
+report report --db $work/profile/.copilot/session-store.db"
 }
 
 test_a_missing_database_fails_before_running_a_tool() {
@@ -258,15 +258,15 @@ test_a_flag_that_is_not_known_or_a_value_that_is_not_a_number_is_a_usage_error()
 # REFERENCE_STATUS and REPORT_STATUS. $output and $status keep the result.
 run_compare() {
   local stubs="$work/stubs"
-  mkdir -p "$stubs" "$work/tmp" "$work/home/.copilot"
+  mkdir -p "$stubs" "$work/tmp" "$work/profile/.copilot"
   : >"$work/calls.log"
   write_uv_stub "$stubs/uv"
   write_report_stub "$stubs/report"
   write_cargo_stub "$stubs/cargo"
-  touch "$work/home/.copilot/session-store.db"
+  touch "$work/profile/.copilot/session-store.db"
   set +e
   output="$(
-    HOME="$work/home" \
+    HOME="$work/profile" \
       TMPDIR="$work/tmp" \
       PATH="$stubs:$PATH" \
       CALL_LOG="$work/calls.log" \
