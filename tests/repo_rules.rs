@@ -83,10 +83,14 @@ fn report_sections_do_not_import_from_each_other() {
 
 #[test]
 fn section_modules_are_the_declared_modules_that_sections_do_not_share() {
-    let mod_rs = "mod by_model;\nmod by_step;\nmod columns;\nmod figures;\nmod steps;\n\
+    let mod_rs = "mod by_model;\npub mod by_step;\npub(crate) mod by_session;\nmod by_gap; // note\n\
+                  mod columns;\nmod figures;\nmod steps;\n\
                   use crate::db;\n#[cfg(test)]\nmod tests {\n    mod nested;\n}\n";
 
-    assert_eq!(section_modules(mod_rs), ["by_model", "by_step"]);
+    assert_eq!(
+        section_modules(mod_rs),
+        ["by_model", "by_step", "by_session", "by_gap"]
+    );
 }
 
 #[test]
@@ -116,14 +120,23 @@ fn an_import_of_shared_code_or_of_the_parent_is_not_a_section_import() {
     assert!(imported_sections(source, &sections).is_empty());
 }
 
+// Helpers.
+
 /// The modules of `src/cache_report/` that sections share, and so may import.
 const SHARED_MODULES: [&str; 3] = ["steps", "columns", "figures"];
 
-/// The modules `mod.rs` declares with `mod name;`, minus the shared ones.
+/// The modules `mod.rs` declares with `mod name;` (whatever its visibility, and
+/// with or without a trailing comment), minus the shared ones.
 fn section_modules(mod_rs: &str) -> Vec<&str> {
     mod_rs
         .lines()
-        .filter_map(|line| line.strip_prefix("mod ")?.strip_suffix(';'))
+        .filter_map(|line| {
+            let declaration = line.split("//").next()?.trim_end().strip_suffix(';')?;
+            let mut words = declaration.rsplit(' ');
+            let name = words.next()?;
+            let is_top_level_mod = words.next() == Some("mod") && !declaration.starts_with(' ');
+            is_top_level_mod.then_some(name)
+        })
         .filter(|name| !SHARED_MODULES.contains(name))
         .collect()
 }
