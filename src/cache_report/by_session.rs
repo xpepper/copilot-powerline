@@ -1,6 +1,7 @@
 //! The Cache Cost Report's most expensive Sessions: what each of them was
 //! billed, where it ran and what it was about.
 
+use super::SessionGroups;
 use super::by_model::Figures;
 use super::steps::PricedStep;
 use crate::db::SessionRow;
@@ -23,23 +24,14 @@ pub struct SessionFigures {
 /// Each Session's figures, highest actual price first. Of Sessions with the
 /// same price, the one whose first Step was read first comes first.
 pub fn breakdown(steps: &[PricedStep]) -> Vec<SessionFigures> {
-    let mut sessions: Vec<SessionFigures> = Vec::new();
-    let mut indexes: HashMap<&str, usize> = HashMap::new();
+    let mut groups = SessionGroups::new();
     for step in steps {
-        let index = match indexes.get(step.session_id.as_str()) {
-            Some(&index) => index,
-            None => {
-                indexes.insert(&step.session_id, sessions.len());
-                sessions.push(SessionFigures {
-                    id: step.session_id.clone(),
-                    first_created_at: step.created_at.clone(),
-                    models: Vec::new(),
-                    totals: Figures::default(),
-                });
-                sessions.len() - 1
-            }
-        };
-        let session = &mut sessions[index];
+        let session = groups.entry(&step.session_id, || SessionFigures {
+            id: step.session_id.clone(),
+            first_created_at: step.created_at.clone(),
+            models: Vec::new(),
+            totals: Figures::default(),
+        });
         match session
             .models
             .iter_mut()
@@ -52,6 +44,7 @@ pub fn breakdown(steps: &[PricedStep]) -> Vec<SessionFigures> {
     }
     // A stable sort keeps Sessions of equal price in the order they first
     // appear.
+    let mut sessions = groups.into_vec();
     sessions.sort_by(|a, b| b.totals.actual_usd.total_cmp(&a.totals.actual_usd));
     sessions
 }

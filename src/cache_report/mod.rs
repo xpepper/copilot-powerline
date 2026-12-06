@@ -10,7 +10,7 @@ mod one_hour_writes;
 mod steps;
 
 use crate::db;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -141,6 +141,37 @@ impl Window {
             label: format!("last {days} days (since {since})"),
             since: Some(since),
         }
+    }
+}
+
+/// One item per Session, in the order each Session first appears, which
+/// sections keep for Sessions that sort as equal.
+struct SessionGroups<'a, T> {
+    items: Vec<T>,
+    indexes: HashMap<&'a str, usize>,
+}
+
+impl<'a, T> SessionGroups<'a, T> {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            indexes: HashMap::new(),
+        }
+    }
+
+    /// The item of the Session `session_id`, made with `new` the first time
+    /// the Session appears.
+    fn entry(&mut self, session_id: &'a str, new: impl FnOnce() -> T) -> &mut T {
+        let index = *self.indexes.entry(session_id).or_insert_with(|| {
+            self.items.push(new());
+            self.items.len() - 1
+        });
+        &mut self.items[index]
+    }
+
+    /// The items, in the order their Sessions first appeared.
+    fn into_vec(self) -> Vec<T> {
+        self.items
     }
 }
 

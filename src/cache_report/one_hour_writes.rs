@@ -3,7 +3,7 @@
 
 use super::by_session::{cut, repo, summary};
 use super::steps::PricedStep;
-use super::thousands;
+use super::{SessionGroups, thousands};
 use crate::db::SessionRow;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -22,24 +22,15 @@ pub struct OneHourWrites {
 
 /// The 1-hour cache writes of each Session that has any.
 pub fn breakdown(steps: &[PricedStep]) -> Vec<OneHourWrites> {
-    let mut sessions: Vec<OneHourWrites> = Vec::new();
-    let mut indexes: HashMap<&str, usize> = HashMap::new();
+    let mut groups = SessionGroups::new();
     for step in steps.iter().filter(|step| step.cache_write_1h_tokens > 0) {
-        let index = match indexes.get(step.session_id.as_str()) {
-            Some(&index) => index,
-            None => {
-                indexes.insert(&step.session_id, sessions.len());
-                sessions.push(OneHourWrites {
-                    session_id: step.session_id.clone(),
-                    models: Vec::new(),
-                    steps: 0,
-                    tokens: 0,
-                    cost_usd: 0.0,
-                });
-                sessions.len() - 1
-            }
-        };
-        let session = &mut sessions[index];
+        let session = groups.entry(&step.session_id, || OneHourWrites {
+            session_id: step.session_id.clone(),
+            models: Vec::new(),
+            steps: 0,
+            tokens: 0,
+            cost_usd: 0.0,
+        });
         if let Err(at) = session.models.binary_search(&step.model) {
             session.models.insert(at, step.model.clone());
         }
@@ -49,6 +40,7 @@ pub fn breakdown(steps: &[PricedStep]) -> Vec<OneHourWrites> {
     }
     // A stable sort keeps Sessions of equal cost in the order they first
     // appear.
+    let mut sessions = groups.into_vec();
     sessions.sort_by(|a, b| b.cost_usd.total_cmp(&a.cost_usd));
     sessions
 }
