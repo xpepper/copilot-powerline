@@ -342,8 +342,8 @@ TOTAL                |  1284 | 90.6% |    1.47 |   12.80 |   10.04 |    9.22 |  
 === 2. TOP 15 MOST EXPENSIVE SESSIONS ===
 Session  | Date       | Repo                   | Model              | Steps |  Hit% |  In+Wr$ |  Read$ |   Out$ | Actual$ | NoCache$ | Losses |  Loss$ | Summary
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------
-44dda8a5 | 2026-11-04 | octocat/invented-app   | claude-sonnet-4.6  |   214 | 93.1% |    1.20 |   4.10 |   1.80 |    7.10 |    22.30 |      2 |   0.85 | Add payment retries and their tests
-1f9c07e3 | 2026-11-03 | octocat/invented-app   | gpt-5.2+1          |    96 | 74.5% |    0.61 |   0.19 |   0.81 |    1.61 |     3.20 |      1 |   0.12 | Draft the migration guide
+7c1e9b42 | 2026-11-24 | octocat/invented-app   | claude-sonnet-4.6  |   214 | 93.1% |    1.20 |   4.10 |   1.80 |    7.10 |    22.30 |      2 |   0.85 | Add payment retries and their tests
+1f9c07e3 | 2026-11-19 | octocat/invented-app   | gpt-5.2+1          |    96 | 74.5% |    0.61 |   0.19 |   0.81 |    1.61 |     3.20 |      1 |   0.12 | Draft the migration guide
 ```
 
 Each row sums one model's steps, most expensive first:
