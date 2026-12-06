@@ -81,12 +81,12 @@ const BUCKET_BOUNDS_SECS: [i64; 3] = [300, 1_800, 3_600];
 const BUCKETS: usize = BUCKET_BOUNDS_SECS.len() + 1;
 const BUCKET_LABELS: [&str; BUCKETS] = ["0-5m", "5-30m", "30-60m", ">60m"];
 
-/// The bucket of a Step Gap of `gap_ms`: how many bounds it has reached. A
+/// The bucket of a Step Gap of `step_gap_ms`: how many bounds it has reached. A
 /// negative Step Gap, of Steps recorded out of order, is in the first one.
-fn bucket(gap_ms: i64) -> usize {
+fn bucket(step_gap_ms: i64) -> usize {
     BUCKET_BOUNDS_SECS
         .iter()
-        .filter(|&&bound| gap_ms >= bound * 1_000)
+        .filter(|&&bound| step_gap_ms >= bound * 1_000)
         .count()
 }
 
@@ -102,10 +102,10 @@ pub struct Breakdown {
 pub fn breakdown(steps: &[PricedStep]) -> Breakdown {
     let mut cells = [[Cell::default(); BUCKETS]; Family::ALL.len()];
     for step in steps {
-        let (Some(family), Some(gap_ms)) = (Family::of(step), step.counted_step_gap_ms) else {
+        let (Some(family), Some(step_gap_ms)) = (Family::of(step), step.counted_step_gap_ms) else {
             continue;
         };
-        let cell = &mut cells[family as usize][bucket(gap_ms)];
+        let cell = &mut cells[family as usize][bucket(step_gap_ms)];
         cell.counted += 1;
         cell.losses += u64::from(step.prefix_loss_cost_usd.is_some());
     }
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn test_each_step_gap_bucket_starts_at_its_lower_bound() {
         // Each Step Gap in milliseconds, and the bucket it falls in.
-        for (gap_ms, bucket) in [
+        for (step_gap_ms, bucket) in [
             (0, 0),
             (299_000, 0),
             (299_999, 0),
@@ -164,20 +164,27 @@ mod tests {
             (3_600_000, 3),
             (86_400_000, 3),
         ] {
-            let result = breakdown(&[counted("claude-large", gap_ms, false)]);
+            let result = breakdown(&[counted_step("claude-large", step_gap_ms, false)]);
 
             assert_eq!(
                 cell(&result, Family::Claude5m, bucket).counted,
                 1,
-                "{gap_ms} ms"
+                "{step_gap_ms} ms"
             );
-            assert_eq!(counted_in_all(&result), 1, "{gap_ms} ms");
+            assert_eq!(counted_in_all(&result), 1, "{step_gap_ms} ms");
+        }
+    }
+
+    #[test]
+    fn test_the_families_are_listed_in_the_order_of_their_discriminants() {
+        for (index, family) in Family::ALL.into_iter().enumerate() {
+            assert_eq!(family as usize, index, "{}", family.label());
         }
     }
 
     #[test]
     fn test_a_negative_step_gap_is_in_the_first_bucket() {
-        let result = breakdown(&[counted("claude-large", -60_000, false)]);
+        let result = breakdown(&[counted_step("claude-large", -60_000, false)]);
 
         assert_eq!(cell(&result, Family::Claude5m, 0).counted, 1);
     }
@@ -186,9 +193,9 @@ mod tests {
     fn test_a_claude_step_is_in_the_1h_family_when_it_wrote_1h_cache_tokens() {
         let with_1h = PricedStep {
             cache_write_1h_tokens: 1,
-            ..counted("claude-large", 0, false)
+            ..counted_step("claude-large", 0, false)
         };
-        let without = counted("claude-large", 0, false);
+        let without = counted_step("claude-large", 0, false);
 
         let result = breakdown(&[with_1h, without]);
 
@@ -200,8 +207,8 @@ mod tests {
     #[test]
     fn test_gpt_and_gemini_models_are_their_own_families() {
         let result = breakdown(&[
-            counted("invented-gpt-medium", 0, false),
-            counted("invented-gemini-small", 0, false),
+            counted_step("invented-gpt-medium", 0, false),
+            counted_step("invented-gemini-small", 0, false),
         ]);
 
         assert_eq!(cell(&result, Family::OpenAi, 0).counted, 1);
@@ -211,7 +218,7 @@ mod tests {
 
     #[test]
     fn test_steps_of_other_models_are_left_out() {
-        let result = breakdown(&[counted("invented-large-v2", 0, true)]);
+        let result = breakdown(&[counted_step("invented-large-v2", 0, true)]);
 
         assert_eq!(counted_in_all(&result), 0);
     }
@@ -221,7 +228,7 @@ mod tests {
         let step = PricedStep {
             counted_step_gap_ms: None,
             prefix_loss_cost_usd: Some(0.5),
-            ..counted("claude-large", 0, true)
+            ..counted_step("claude-large", 0, true)
         };
 
         assert_eq!(counted_in_all(&breakdown(&[step])), 0);
@@ -275,12 +282,12 @@ Gemini     | -                     | -                     | -                  
 
     // Helpers.
 
-    /// A Step of `model` that the rate counts after a Step Gap of `gap_ms`,
+    /// A Step of `model` that the rate counts after a Step Gap of `step_gap_ms`,
     /// and that is a Prefix Loss when `lost`.
-    fn counted(model: &str, gap_ms: i64, lost: bool) -> PricedStep {
+    fn counted_step(model: &str, step_gap_ms: i64, lost: bool) -> PricedStep {
         PricedStep {
             model: model.to_string(),
-            counted_step_gap_ms: Some(gap_ms),
+            counted_step_gap_ms: Some(step_gap_ms),
             prefix_loss_cost_usd: lost.then_some(0.5),
             ..PricedStep::default()
         }
@@ -288,9 +295,14 @@ Gemini     | -                     | -                     | -                  
 
     /// `count` Steps like `counted` Steps, the first `losses` of them Prefix
     /// Losses.
-    fn counted_steps(model: &str, gap_ms: i64, count: usize, losses: usize) -> Vec<PricedStep> {
+    fn counted_steps(
+        model: &str,
+        step_gap_ms: i64,
+        count: usize,
+        losses: usize,
+    ) -> Vec<PricedStep> {
         (0..count)
-            .map(|index| counted(model, gap_ms, index < losses))
+            .map(|index| counted_step(model, step_gap_ms, index < losses))
             .collect()
     }
 

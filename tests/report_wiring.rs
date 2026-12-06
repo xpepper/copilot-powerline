@@ -32,11 +32,11 @@ fn test_report_lists_the_most_expensive_sessions_asked_for() {
 #[test]
 fn test_report_prints_the_prefix_loss_rate_by_step_gap_of_every_family_and_bucket() {
     let sandbox = Sandbox::new();
-    let db = gap_fixture_db(&sandbox);
+    let db = step_gap_fixture_db(&sandbox);
 
     let report = report_of(&sandbox, &db, &[]);
 
-    assert_eq!(step_gap_section(&report), EXPECTED_GAP_FIXTURE_BY_STEP_GAP);
+    assert_eq!(step_gap_section(&report), EXPECTED_STEP_GAP_FIXTURE_TABLE);
 }
 
 #[test]
@@ -212,9 +212,9 @@ OpenAI     |   0.0% (0/1)          | 100.0% (1/1)          | -                  
 Gemini     |  66.7% (2/3)          | -                     | -                     | -
 ";
 
-/// What the reference script prints as section 3 for `gap_fixture_db`, in
+/// What the reference script prints as section 3 for `step_gap_fixture_db`, in
 /// the words of `EXPECTED_BY_STEP_GAP`.
-const EXPECTED_GAP_FIXTURE_BY_STEP_GAP: &str = "\
+const EXPECTED_STEP_GAP_FIXTURE_TABLE: &str = "\
 === 3. PREFIX LOSS RATE BY STEP GAP (PROMPTS OF >=10K TOKENS) ===
 Family     | 0-5m (losses/steps)   | 5-30m (losses/steps)  | 30-60m (losses/steps) | >60m (losses/steps)
 --------------------------------------------------------------------------------------------------------
@@ -506,8 +506,8 @@ fn fixture_db(sandbox: &Sandbox) -> PathBuf {
     path
 }
 
-/// The first instant of every Session in `gap_fixture_db`.
-const GAP_START: &str = "2026-11-04T08:00:00";
+/// The first instant of every Session in `step_gap_fixture_db`.
+const STEP_GAP_FIXTURE_START: &str = "2026-11-04T08:00:00";
 
 /// Uncached input tokens of a prompt too small to be compared.
 const BELOW_MINIMUM: u64 = 9_999;
@@ -519,18 +519,18 @@ const PROMPT: u64 = 20_000;
 /// bounds of every bucket, across the four families and the groups that
 /// make the previous Step: sub-agents, compactions, prompts around the
 /// minimum, and a model of no family.
-fn gap_fixture_db(sandbox: &Sandbox) -> PathBuf {
-    let path = sandbox.home().join("gap-fixture.db");
+fn step_gap_fixture_db(sandbox: &Sandbox) -> PathBuf {
+    let path = sandbox.home().join("step-gap-fixture.db");
     let conn = create_usage_db(&path);
-    let main = |session, model, rates| Group {
+    let main_agent = |session, model, rates| Group {
         session,
         agent: None,
         model,
         rates,
     };
-    let claude = |session| main(session, "claude-large", &LARGE);
+    let claude = |session| main_agent(session, "claude-large", &LARGE);
 
-    // Gaps of 299, 300, 1,799, 1,800, 3,599 and 3,600 seconds, each the
+    // Step Gaps of 299, 300, 1,799, 1,800, 3,599 and 3,600 seconds, each the
     // other way round from the one before: lost, kept, lost, kept, lost, kept.
     insert_chain(
         &conn,
@@ -545,7 +545,7 @@ fn gap_fixture_db(sandbox: &Sandbox) -> PathBuf {
             kept(11_397),
         ],
     );
-    // 1-hour cache writes, with a gap of over an hour.
+    // 1-hour cache writes, with a Step Gap of over an hour.
     insert_chain(
         &conn,
         &claude("g2"),
@@ -610,7 +610,7 @@ fn gap_fixture_db(sandbox: &Sandbox) -> PathBuf {
     let mut chain = vec![lost(0), lost(60)];
     chain.extend((2..=16).map(|step| kept(step * 60)));
     chain.extend([lost(1_360), kept(1_760)]);
-    insert_chain(&conn, &main("g6", "gpt-medium", &MEDIUM), &chain);
+    insert_chain(&conn, &main_agent("g6", "gpt-medium", &MEDIUM), &chain);
     // Sixteen counted Steps with three Prefix Losses: 3/16 is 18.75%.
     let mut chain = vec![lost(0)];
     chain.extend((1..=16).map(|step| {
@@ -621,11 +621,11 @@ fn gap_fixture_db(sandbox: &Sandbox) -> PathBuf {
         }
     }));
     chain.extend([lost(9_630), lost(9_660), kept(9_690), lost(16_890)]);
-    insert_chain(&conn, &main("g7", "gemini-small", &SMALL), &chain);
+    insert_chain(&conn, &main_agent("g7", "gemini-small", &SMALL), &chain);
     // Counted by the rule, but a model of no family has no row.
     insert_chain(
         &conn,
-        &main("g9", "invented-large-v2", &SMALL),
+        &main_agent("g9", "invented-large-v2", &SMALL),
         &[lost(0), lost(60), lost(120)],
     );
     path
@@ -672,7 +672,7 @@ impl Shape {
     }
 }
 
-/// A Step recorded `at_ms` after `GAP_START`.
+/// A Step recorded `at_ms` after `STEP_GAP_FIXTURE_START`.
 struct Timed {
     at_ms: u64,
     initiator: &'static str,
@@ -723,7 +723,7 @@ fn insert_chain(conn: &Connection, group: &Group, steps: &[Timed]) {
             .query_row(
                 "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, ?2)",
                 (
-                    GAP_START,
+                    STEP_GAP_FIXTURE_START,
                     format!(
                         "+{}.{:03} seconds",
                         timed.at_ms / 1_000,

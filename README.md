@@ -376,7 +376,7 @@ The third table shows how often a Prefix Loss follows a short or a long Step Gap
 
 - **Family**: `Claude 5m` and `Claude 1h` for models whose name contains `claude` (`1h` when that step wrote 1-hour cache tokens), `OpenAI` for names that contain `gpt`, and `Gemini` for names that contain `gemini`. Steps of other models are left out.
 - **Step Gap**: `0-5m` (under 5 minutes), `5-30m` (under 30 minutes), `30-60m` (under an hour) and `>60m`.
-- **Cell**: the share of the counted steps that were Prefix Losses, then the number of Prefix Losses and of counted steps (`83.3% (5/6)`). A cell is `-` when no step was counted. A step is counted when it follows an earlier step of the same agent on the same model, is not a compaction, and both prompts held at least 10,000 tokens. Whether it read less than half of the previous prompt from the cache decides if it is also a Prefix Loss.
+- **Cell**: the share of the counted steps that were Prefix Losses, then the number of Prefix Losses and of counted steps (`83.3% (5/6)`). A cell is `-` when no step was counted. A step is counted when it follows an earlier step of the same agent on the same model, is not a compaction, and both prompts held at least 10,000 tokens. A step with no readable time, or that follows one, has no Step Gap and is not counted. Whether it read less than half of the previous prompt from the cache decides if it is also a Prefix Loss.
 
 ---
 

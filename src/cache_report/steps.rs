@@ -82,13 +82,13 @@ pub fn price_steps(rows: &[UsageRow]) -> Result<Vec<PricedStep>, String> {
         );
         // The previous Step, when the Step passes every Prefix Loss condition
         // but the one on its cache read.
-        let comparable = previous
+        let comparable_previous = previous
             .filter(|_| row.initiator.as_deref() != Some(COMPACTION))
             .filter(|previous| details.compares_with(previous.prompt_tokens));
-        let prefix_loss_cost_usd =
-            comparable.and_then(|previous| details.prefix_loss_cost_usd(previous.prompt_tokens));
+        let prefix_loss_cost_usd = comparable_previous
+            .and_then(|previous| details.prefix_loss_cost_usd(previous.prompt_tokens));
         let counted_step_gap_ms =
-            comparable.and_then(|previous| Some(created_ms? - previous.created_ms?));
+            comparable_previous.and_then(|previous| Some(created_ms? - previous.created_ms?));
         steps.push(details.priced(row, prefix_loss_cost_usd, counted_step_gap_ms));
     }
     Ok(steps)
@@ -219,6 +219,7 @@ impl TokenDetails {
     /// `previous_prompt` tokens, or `None` when it kept its prefix. Only for
     /// a Step that [`compares_with`](Self::compares_with) that Step.
     fn prefix_loss_cost_usd(&self, previous_prompt: i64) -> Option<f64> {
+        debug_assert!(self.compares_with(previous_prompt));
         let prompt = self.prompt_tokens();
         let cache_read = self.counts.cache_read;
         if cache_read as f64 >= PREFIX_LOSS_MAX_READ_SHARE * previous_prompt as f64 {
@@ -631,8 +632,8 @@ mod tests {
             big().at("2026-11-01T10:10:00.000Z").row,
         ]);
 
-        let gaps: Vec<Option<i64>> = steps.iter().map(|s| s.counted_step_gap_ms).collect();
-        assert_eq!(gaps, [None, None, None, None, Some(600_000)]);
+        let step_gaps: Vec<Option<i64>> = steps.iter().map(|s| s.counted_step_gap_ms).collect();
+        assert_eq!(step_gaps, [None, None, None, None, Some(600_000)]);
     }
 
     #[test]
