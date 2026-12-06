@@ -3,6 +3,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 mod branch_size;
+mod cache_report;
 mod cache_trend;
 mod cli;
 mod config;
@@ -26,7 +27,7 @@ mod theme;
 mod utc;
 mod worker;
 
-use cli::Cli;
+use cli::{Cli, Command};
 use config::{Config, IconSet, Style};
 use git::Head;
 use input::CopilotInput;
@@ -122,6 +123,21 @@ fn main() {
 
     if let Some(cache_path) = cli.fetch_cycle_usage {
         cycle_usage::fetch_and_write_cycle_cache(&cache_path);
+        return;
+    }
+
+    if let Some(Command::Report(args)) = cli.command {
+        let db_path = args
+            .db
+            .or_else(db::default_db_path)
+            .unwrap_or_else(|| PathBuf::from("session-store.db"));
+        match cache_report::run(&db_path, args.days, github::current_timestamp()) {
+            Ok(report) => print!("{report}"),
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
         return;
     }
 

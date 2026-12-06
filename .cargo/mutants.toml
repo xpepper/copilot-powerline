@@ -16,4 +16,7 @@ exclude_re = [
     'src/events\.rs:.*replace match guard is_fusion_routing_event\(event_kind\) with true',
     # The same check, replaced as a whole.
     'src/events\.rs:.*replace is_fusion_routing_event -> bool with true',
+    # Equivalent: the read-only and URI open flags share no bits, so `|` and
+    # `^` give the same flags.
+    'src/db\.rs:.*replace \| with \^ in open_read_only',
 ]

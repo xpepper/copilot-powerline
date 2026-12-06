@@ -6,22 +6,25 @@ pub fn default_db_path() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".copilot").join("session-store.db"))
 }
 
+/// Opens Copilot's database read-only, waiting at most 500 ms for a lock
+/// that Copilot holds while it writes.
+fn open_read_only(db_path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    let _ = conn.busy_timeout(Duration::from_millis(500));
+    Ok(conn)
+}
+
 pub fn get_month_other_sessions_nano(db_path: &Path, session_id: Option<&str>) -> u64 {
     if !db_path.exists() {
         return 0;
     }
 
-    let conn_result = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-    );
-
-    let conn = match conn_result {
-        Ok(c) => c,
-        Err(_) => return 0,
+    let Ok(conn) = open_read_only(db_path) else {
+        return 0;
     };
-
-    let _ = conn.busy_timeout(Duration::from_millis(500));
 
     let sess_id = session_id.unwrap_or("");
     let query = "
@@ -38,6 +41,48 @@ pub fn get_month_other_sessions_nano(db_path: &Path, session_id: Option<&str>) -
     stmt.query_row([sess_id], |row| row.get::<_, i64>(0))
         .map(|val| val.max(0) as u64)
         .unwrap_or(0)
+}
+
+/// One `assistant_usage_events` row that has `token_details_json`, as the
+/// Cache Cost Report reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageRow {
+    pub session_id: String,
+    pub agent_id: Option<String>,
+    pub model: String,
+    pub initiator: Option<String>,
+    pub total_nano_aiu: Option<i64>,
+    pub token_details_json: String,
+}
+
+/// The usage rows with token details created at or after `since` (a UTC
+/// timestamp in the database's text form), or all of them without it, in the
+/// order they were recorded. The database is opened read-only.
+pub fn read_usage_rows(db_path: &Path, since: Option<&str>) -> Result<Vec<UsageRow>, String> {
+    let conn = open_read_only(db_path)
+        .map_err(|e| format!("Failed to open {}: {e}", db_path.display()))?;
+
+    let query = "
+        SELECT session_id, agent_id, model, initiator, total_nano_aiu, token_details_json
+        FROM assistant_usage_events
+        WHERE token_details_json IS NOT NULL AND (?1 IS NULL OR created_at >= ?1)
+        ORDER BY created_at ASC, id ASC
+    ";
+    let read = || -> rusqlite::Result<Vec<UsageRow>> {
+        conn.prepare(query)?
+            .query_map([since], |row| {
+                Ok(UsageRow {
+                    session_id: row.get(0)?,
+                    agent_id: row.get(1)?,
+                    model: row.get(2)?,
+                    initiator: row.get(3)?,
+                    total_nano_aiu: row.get(4)?,
+                    token_details_json: row.get(5)?,
+                })
+            })?
+            .collect()
+    };
+    read().map_err(|e| format!("Failed to read {}: {e}", db_path.display()))
 }
 
 #[cfg(test)]
