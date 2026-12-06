@@ -66,7 +66,8 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Print the Cache Cost Report: spend by model and by Session, what the
-    /// Prompt Cache saved against the No-Cache Price, and the Prefix Loss Cost
+    /// Prompt Cache saved against the No-Cache Price, the Prefix Loss Cost,
+    /// and the Prefix Loss rate by Step Gap
     Report(ReportArgs),
 }
 

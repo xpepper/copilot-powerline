@@ -103,7 +103,7 @@ Inspired by [`claude-powerline`](https://github.com/Owloops/claude-powerline).
 - **Branch Size** *(optional)*: Shows how big the current branch is compared with the remote default branch, plus the changes not committed yet (e.g. `+420 -80 · 12 files vs main · +35 -2 uncommitted`), so a pull request built over several sessions does not grow too big to review unnoticed. Measured with `git` in the background. Opt in by adding `branch_size` to `segments`.
 - **Active Model** *(optional)*: Shows the model in use and, with `auto`, which model the router picked (e.g. `Auto → Claude Opus 4.5`). Opt in by adding `model` to `segments`.
 - **Fusion Routing** *(optional)*: Shows Fusion's execution pattern, observed models and roles, handoffs, and completion state. Opt in by adding `fusion` to `segments`.
-- **Cache Cost Report**: `copilot-powerline report` looks back over past sessions, shows per model what prompt caching saved and what its Prefix Losses cost, and lists the most expensive sessions (see [Cache Cost Report](#cache-cost-report)).
+- **Cache Cost Report**: `copilot-powerline report` looks back over past sessions, shows per model what prompt caching saved and what its Prefix Losses cost, lists the most expensive sessions, and shows how often a Prefix Loss follows a short or a long Step Gap (see [Cache Cost Report](#cache-cost-report)).
 - **Compact Mode**: Switch to a shorter segment list and back with `copilot-powerline --toggle`, without restarting Copilot (see [Compact mode](#compact-mode)).
 - **Configurable AIC Display**: Toggle whether AI Credits (`... AIC`) appear alongside dollar amounts.
 - **Multiple Styles & Icon Sets**: Choose from `minimal`, `powerline`, `capsule`, or `plain`, with `nerd`, `emoji`, or `plain` icons.
@@ -326,7 +326,7 @@ The overrides also work in the `command` of Copilot CLI's `statusLine` setting, 
 
 ### Cache Cost Report
 
-`copilot-powerline report` prints the Cache Cost Report: a look back over your past sessions that breaks their spend down by how they used the prompt cache. It reads Copilot's session database, read-only, from `~/.copilot/session-store.db` (or the file given with `--db`), and covers the last 30 days unless you pass `--days N` (`--days 0` covers all history). After the breakdown by model, it lists the 15 most expensive sessions, or the number you pass with `--top N`.
+`copilot-powerline report` prints the Cache Cost Report: a look back over your past sessions that breaks their spend down by how they used the prompt cache. It reads Copilot's session database, read-only, from `~/.copilot/session-store.db` (or the file given with `--db`), and covers the last 30 days unless you pass `--days N` (`--days 0` covers all history). After the breakdown by model, it lists the 15 most expensive sessions, or the number you pass with `--top N`, and ends with the Prefix Loss rate by Step Gap.
 
 ```text
 Report window: last 30 days (since 2026-11-05T09:12:44Z) | 1,284 steps
@@ -344,6 +344,14 @@ Session  | Date       | Repo                   | Model              | Steps |  H
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------
 7c1e9b42 | 2026-11-24 | octocat/invented-app   | claude-sonnet-4.6  |   214 | 93.1% |    1.20 |   4.10 |   1.80 |    7.10 |    22.30 |      2 |   0.85 | Add payment retries and their tests
 1f9c07e3 | 2026-11-19 | octocat/invented-app   | gpt-5.2+1          |    96 | 74.5% |    0.61 |   0.19 |   0.81 |    1.61 |     3.20 |      1 |   0.12 | Draft the migration guide
+
+=== 3. PREFIX LOSS RATE BY STEP GAP (PROMPTS OF >=10K TOKENS) ===
+Family     | 0-5m (losses/steps)   | 5-30m (losses/steps)  | 30-60m (losses/steps) | >60m (losses/steps)
+--------------------------------------------------------------------------------------------------------
+Claude 5m  |   0.5% (3/640)        |  83.3% (5/6)          | 100.0% (3/3)          | 100.0% (1/1)
+Claude 1h  |   0.5% (1/205)        |   0.0% (0/7)          | -                     | 100.0% (1/1)
+OpenAI     |   1.1% (1/92)         |  25.0% (1/4)          | -                     | -
+Gemini     | -                     | -                     | -                     | -
 ```
 
 Each row sums one model's steps, most expensive first:
@@ -363,6 +371,12 @@ The second table lists the most expensive sessions, highest actual spend first:
 - **Model**: the model the session used for the most steps, followed by `+K` when it used K other models.
 - **Steps**, **Hit%**, **Read$**, **Out$**, **Actual$**, **NoCache$**, **Losses** and **Loss$**: the same figures as in the first table, summed over the session's steps. **In+Wr$** is `Input$` plus `Write$`.
 - **Summary**: Copilot's own summary of the session, on one line and cut to 50 characters.
+
+The third table shows how often a Prefix Loss follows a short or a long Step Gap, the time from the start of one step to the start of the next step of the same agent on the same model. It lets you check the real cache lifetime of each provider against what it promises. It has one row per family and one column per Step Gap:
+
+- **Family**: `Claude 5m` and `Claude 1h` for models whose name contains `claude` (`1h` when that step wrote 1-hour cache tokens), `OpenAI` for names that contain `gpt`, and `Gemini` for names that contain `gemini`. Steps of other models are left out.
+- **Step Gap**: `0-5m` (under 5 minutes), `5-30m` (under 30 minutes), `30-60m` (under an hour) and `>60m`.
+- **Cell**: the share of the counted steps that were Prefix Losses, then the number of Prefix Losses and of counted steps (`83.3% (5/6)`). A cell is `-` when no step was counted. A step is counted when it follows an earlier step of the same agent on the same model, is not a compaction, and both prompts held at least 10,000 tokens. A step with no readable time, or that follows one, has no Step Gap and is not counted. Whether it read less than half of the previous prompt from the cache decides if it is also a Prefix Loss.
 
 ---
 
