@@ -239,6 +239,12 @@ STEP_LINE = re.compile(r"^  #\s*(\d+) (.*)$")
 TOKEN = re.compile(r"(\w+)=\s*(-?[\d,]+)")
 
 
+def counted(count, noun):
+    """The count followed by its noun, in the plural unless the count is 1:
+    "1 step", "1,234 steps"."""
+    return f"{count} {noun}" if str(count) == "1" else f"{count} {noun}s"
+
+
 def read(path):
     with open(path, encoding="utf-8", errors="replace") as handle:
         return handle.read()
@@ -468,7 +474,7 @@ def main():
         else:
             size = compare_section(number, spec, reference, report, problems)
             if size:
-                compared.append(f"section {number}: {size[0]} rows x {size[1]} columns")
+                compared.append(f"section {number}: {counted(size[0], 'row')} x {size[1]} columns")
 
     for number, report in report_sections.items():
         if number not in SECTIONS:
@@ -495,7 +501,7 @@ def main():
         for note in notes:
             print(f"  {note}", file=sys.stderr)
         sys.exit(1)
-    print(f"{ok_label}OK: {report_window[1]} steps ({report_window[0]})")
+    print(f"{ok_label}OK: {counted(report_window[1], 'step')} ({report_window[0]})")
     for line in compared + notes:
         print(f"  {line}")
 
