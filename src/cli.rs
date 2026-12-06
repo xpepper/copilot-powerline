@@ -86,8 +86,9 @@ pub struct ReportArgs {
     #[arg(long, value_name = "PREFIX")]
     pub session: Option<String>,
 
-    /// With --session, list every Step, not only the first, the Prefix
-    /// Losses, and those after a Step Gap of 5 minutes or that cost $0.40
+    /// With --session, list every Step, not only the first Step, the Prefix
+    /// Losses, and the Steps after a Step Gap of 5 minutes or more or that
+    /// cost $0.40 or more
     #[arg(long, requires = "session")]
     pub all_steps: bool,
 

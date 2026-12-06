@@ -9,6 +9,8 @@ mod by_step_gap;
 mod steps;
 
 use crate::db;
+use std::collections::BTreeSet;
+use std::fmt::Write;
 use std::path::Path;
 
 /// Why the report was not printed, and the code to exit with.
@@ -70,9 +72,7 @@ pub fn run_session(db_path: &Path, prefix: &str, all_steps: bool) -> Result<Stri
     };
     let session_id = first.session_id.as_str();
     let sessions = db::read_sessions(db_path)?;
-    let mut matches: Vec<&str> = rows.iter().map(|row| row.session_id.as_str()).collect();
-    matches.sort_unstable();
-    matches.dedup();
+    let matches: BTreeSet<&str> = rows.iter().map(|row| row.session_id.as_str()).collect();
     if matches.len() > 1 {
         return Err(ambiguous_prefix(prefix, &matches, &sessions));
     }
@@ -95,14 +95,19 @@ fn check_exists(db_path: &Path) -> Result<(), Failure> {
 
 /// The failure of a `prefix` that matches each Session of `matches`: it
 /// lists them, with their repository and summary.
-fn ambiguous_prefix(prefix: &str, matches: &[&str], sessions: &[db::SessionRow]) -> Failure {
+fn ambiguous_prefix(
+    prefix: &str,
+    matches: &BTreeSet<&str>,
+    sessions: &[db::SessionRow],
+) -> Failure {
     let mut message = format!(
-        "Session prefix '{prefix}' matches {} Sessions; give a longer prefix:\n",
+        "Session prefix '{prefix}' matches {} Sessions; give a longer prefix:",
         matches.len()
     );
     for session_id in matches {
         let row = sessions.iter().find(|row| row.id == *session_id);
-        message.push_str(&format!("  {}\n", by_session::describe(session_id, row)));
+        // Writing to a String cannot fail.
+        let _ = write!(message, "\n  {}", by_session::describe(session_id, row));
     }
     Failure {
         message,

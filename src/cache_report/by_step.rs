@@ -6,6 +6,7 @@ use super::by_session::describe;
 use super::steps::{PricedStep, StepGap};
 use super::thousands;
 use crate::db::SessionRow;
+use std::borrow::Cow;
 use std::fmt::Write;
 
 /// One Session's figures and the Steps the breakdown lists.
@@ -89,12 +90,12 @@ pub fn render(session_id: &str, row: Option<&SessionRow>, breakdown: &Breakdown)
 
 /// The Step Gap in minutes, `start` for the first Step of its group, or `?`
 /// when it is unknown.
-fn step_gap(step_gap: StepGap) -> String {
+fn step_gap(step_gap: StepGap) -> Cow<'static, str> {
     match step_gap {
-        StepGap::Start => "start".to_string(),
-        StepGap::Unknown => "?".to_string(),
+        StepGap::Start => Cow::Borrowed("start"),
+        StepGap::Unknown => Cow::Borrowed("?"),
         // Seconds first, then minutes, as the reference script divides.
-        StepGap::Ms(ms) => format!("{:.1}m", ms as f64 / 1_000.0 / 60.0),
+        StepGap::Ms(ms) => Cow::Owned(format!("{:.1}m", ms as f64 / 1_000.0 / 60.0)),
     }
 }
 

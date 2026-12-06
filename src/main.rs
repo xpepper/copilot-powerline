@@ -138,12 +138,7 @@ fn main() {
         match report {
             Ok(report) => print!("{report}"),
             Err(failure) => {
-                // A message that lists several lines ends with its own
-                // newline.
-                eprint!("{}", failure.message);
-                if !failure.message.ends_with('\n') {
-                    eprintln!();
-                }
+                eprintln!("{}", failure.message);
                 std::process::exit(failure.exit_code);
             }
         }
