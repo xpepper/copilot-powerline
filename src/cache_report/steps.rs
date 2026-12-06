@@ -639,13 +639,7 @@ mod tests {
     #[test]
     fn test_a_step_without_a_readable_time_has_no_step_gap_but_can_be_a_prefix_loss() {
         for unreadable in [None, Some("yesterday")] {
-            let steps = price(&[
-                step().at(PREVIOUS_AT).tokens(&[("input", 20_000)]).row,
-                step()
-                    .created_at(unreadable)
-                    .tokens(&[("input", 20_000)])
-                    .row,
-            ]);
+            let steps = two_comparable_steps_at(Some(PREVIOUS_AT), unreadable);
 
             assert_eq!(steps[1].counted_step_gap_ms, None, "{unreadable:?}");
             assert!(steps[1].prefix_loss_cost_usd.is_some(), "{unreadable:?}");
@@ -654,20 +648,14 @@ mod tests {
 
     #[test]
     fn test_the_step_after_a_step_without_a_readable_time_has_no_step_gap() {
-        let steps = price(&[
-            step().tokens(&[("input", 20_000)]).row,
-            step().at(LATER).tokens(&[("input", 20_000)]).row,
-        ]);
+        let steps = two_comparable_steps_at(None, Some(LATER));
 
         assert_eq!(steps[1].counted_step_gap_ms, None);
     }
 
     #[test]
     fn test_a_step_recorded_before_its_previous_step_has_a_negative_step_gap() {
-        let steps = price(&[
-            step().at(LATER).tokens(&[("input", 20_000)]).row,
-            step().at(PREVIOUS_AT).tokens(&[("input", 20_000)]).row,
-        ]);
+        let steps = two_comparable_steps_at(Some(LATER), Some(PREVIOUS_AT));
 
         assert_eq!(steps[1].counted_step_gap_ms, Some(-60_000));
     }
@@ -811,6 +799,16 @@ mod tests {
                 .tokens(&[("input", previous_prompt)])
                 .row,
             builder.at(created_at).row,
+        ])
+    }
+
+    /// Prices two Steps of the same group, recorded at `first` and `second`.
+    /// Their prompts of 20,000 uncached tokens both clear the minimum, so
+    /// only their times can keep the second Step from being counted.
+    fn two_comparable_steps_at(first: Option<&str>, second: Option<&str>) -> Vec<PricedStep> {
+        price(&[
+            step().created_at(first).tokens(&[("input", 20_000)]).row,
+            step().created_at(second).tokens(&[("input", 20_000)]).row,
         ])
     }
 
