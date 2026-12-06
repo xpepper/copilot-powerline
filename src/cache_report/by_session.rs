@@ -93,7 +93,7 @@ pub fn render(sessions: &[SessionFigures], top: usize, table: &[SessionRow]) -> 
             cut(&model_label(&session.models), 18),
             totals.steps,
             totals.cache_hit_percent(),
-            totals.input_usd + totals.cache_writes_usd(),
+            totals.input_and_writes_usd(),
             totals.cache_read_usd,
             totals.output_usd,
             totals.actual_usd,

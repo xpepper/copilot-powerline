@@ -41,6 +41,13 @@ impl Figures {
         self.no_cache_usd - self.actual_usd
     }
 
+    /// Input plus both kinds of cache write, added in that order. The order
+    /// matters: a sum that falls exactly on half a cent prints a different
+    /// cent when the two cache writes are added together first.
+    pub fn input_and_writes_usd(&self) -> f64 {
+        self.input_usd + self.cache_write_usd + self.cache_write_1h_usd
+    }
+
     /// Adds `other`'s figures to these.
     pub fn add(&mut self, other: &Self) {
         self.steps += other.steps;
@@ -244,6 +251,20 @@ mod tests {
 
         assert_eq!(figures.saved_usd(), 6.0);
         assert_eq!(figures.cache_writes_usd(), 1.5);
+    }
+
+    #[test]
+    fn test_input_and_writes_round_as_the_reference_script_rounds_a_sum_on_half_a_cent() {
+        // Their exact sum is 1.785. Adding both cache writes first gives the
+        // double just below it, which prints 1.78.
+        let figures = Figures {
+            input_usd: 0.637955,
+            cache_write_usd: 0.262425,
+            cache_write_1h_usd: 0.88462,
+            ..Figures::default()
+        };
+
+        assert_eq!(format!("{:.2}", figures.input_and_writes_usd()), "1.79");
     }
 
     #[test]
