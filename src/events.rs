@@ -370,6 +370,10 @@ const VERSION: u32 = 1;
 
 /// What the status line has made of a Session's Event Log so far. One is
 /// saved per Session between Refreshes.
+///
+/// A new consumer adds a `#[serde(default)]` field here and updates
+/// `Summary::fold` (or bumps `VERSION` when older saved summaries must not
+/// be read).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     /// `VERSION` when it was written.

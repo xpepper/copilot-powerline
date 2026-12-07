@@ -33,6 +33,10 @@ impl crate::worker::Timestamped for CacheEntry {
     }
 }
 
+/// Path of the global Cycle Spend cache file.
+///
+/// One file is shared across Sessions (not per Session or branch), so
+/// state pruning leaves it alone.
 pub fn cache_path() -> PathBuf {
     crate::state::base_dir().join("cycle_usage.json")
 }
