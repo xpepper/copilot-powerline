@@ -186,6 +186,9 @@ require_bump_commit() {
 tag() {
   require_clean_tree
   require_main_branch
+  if [ "$DRY_RUN" = false ]; then
+    git pull --ff-only
+  fi
   local version tag_name
   version="$(crate_version)"
   tag_name="v$version"
@@ -211,7 +214,6 @@ tag() {
     return 0
   fi
 
-  git pull --ff-only
   git tag -a "$tag_name" -m "$tag_name"
   git push origin "$tag_name"
 

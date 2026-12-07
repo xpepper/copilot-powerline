@@ -14,6 +14,7 @@ mkdir -p "$bin_dir" "$no_dist_bin_dir" "$work_dir"
 error_file="$test_dir/error.log"
 output_file="$test_dir/output.log"
 git_log="$test_dir/git.log"
+git_pulled_file="$test_dir/git.pulled"
 gh_log="$test_dir/gh.log"
 cargo_log="$test_dir/cargo.log"
 dist_log="$test_dir/dist.log"
@@ -38,14 +39,33 @@ case "${1:-}" in
     exit 0
     ;;
   pull)
-    exit "${MOCK_GIT_PULL_EXIT:-0}"
+    if [ "${MOCK_GIT_PULL_EXIT:-0}" -ne 0 ]; then
+      exit "${MOCK_GIT_PULL_EXIT}"
+    fi
+    if [ -n "${MOCK_GIT_PULL_VERSION:-}" ]; then
+      cat >Cargo.toml <<CARGO
+[package]
+name = "copilot-powerline"
+version = "${MOCK_GIT_PULL_VERSION}"
+CARGO
+    fi
+    if [ -n "${MOCK_GIT_PULLED_FILE:-}" ]; then
+      : >"${MOCK_GIT_PULLED_FILE}"
+    fi
+    exit 0
     ;;
   rev-parse)
     if [ "${MOCK_GIT_TAG_EXISTS:-0}" = "1" ]; then
       exit 0
-    else
-      exit 1
     fi
+    if [ -n "${MOCK_GIT_EXISTING_TAG:-}" ]; then
+      for arg in "$@"; do
+        if [ "$arg" = "refs/tags/${MOCK_GIT_EXISTING_TAG}" ]; then
+          exit 0
+        fi
+      done
+    fi
+    exit 1
     ;;
   log)
     head_only=0
@@ -56,6 +76,8 @@ case "${1:-}" in
     done
     if [ "$head_only" = "0" ] && [ -n "${MOCK_GIT_LOG_HISTORY+x}" ]; then
       printf '%s\n' "$MOCK_GIT_LOG_HISTORY"
+    elif [ -n "${MOCK_GIT_PULL_HEAD_MSG:-}" ] && [ -n "${MOCK_GIT_PULLED_FILE:-}" ] && [ -f "${MOCK_GIT_PULLED_FILE}" ]; then
+      printf '%s\n' "$MOCK_GIT_PULL_HEAD_MSG"
     else
       printf '%s\n' "${MOCK_GIT_HEAD_MSG:-chore(release): bump version to 0.8.0}"
     fi
@@ -177,10 +199,15 @@ reset_env() {
   export MOCK_GIT_DIRTY=0
   export MOCK_GIT_BRANCH="main"
   export MOCK_GIT_PULL_EXIT=0
+  export MOCK_GIT_PULL_VERSION=""
+  export MOCK_GIT_PULL_HEAD_MSG=""
+  export MOCK_GIT_PULLED_FILE="$git_pulled_file"
   export MOCK_GIT_TAG_EXISTS=0
+  export MOCK_GIT_EXISTING_TAG=""
   export MOCK_GIT_HEAD_MSG="chore(release): bump version to 0.8.0"
   unset MOCK_GIT_LOG_HISTORY
   export MOCK_GIT_EXIT=0
+  rm -f "$git_pulled_file"
 
   export MOCK_GH_PR_EXIT=0
   export MOCK_GH_RUN_ID="12345"
@@ -216,9 +243,16 @@ cargo-dist-version = "0.33.0"
 EOF
 }
 
+assert_no_pull() {
+  if grep -Fq "pull" "$git_log"; then
+    echo "Unexpected pull in git log" >&2
+    exit 1
+  fi
+}
+
 assert_no_prepare_mutations() {
   grep -Fq 'version = "0.7.0"' "$work_dir/Cargo.toml"
-  if grep -Fq "pull" "$git_log"; then echo "Unexpected pull in git log" >&2; exit 1; fi
+  assert_no_pull
   if grep -Fq "checkout" "$git_log"; then echo "Unexpected checkout in git log" >&2; exit 1; fi
   if grep -Fq "commit" "$git_log"; then echo "Unexpected commit in git log" >&2; exit 1; fi
   if grep -Fq "push" "$git_log"; then echo "Unexpected push in git log" >&2; exit 1; fi
@@ -242,6 +276,14 @@ setup_post_bump_history() {
   reset_env
   export MOCK_GIT_HEAD_MSG="fix(release): follow-up fix after bump"
   export MOCK_GIT_LOG_HISTORY="${MOCK_GIT_HEAD_MSG}"$'\n'"${bump_subject}"$'\n'"feat: earlier commit"
+}
+
+setup_behind_main() {
+  reset_env
+  export MOCK_GIT_HEAD_MSG="feat: prior commit on main"
+  export MOCK_GIT_EXISTING_TAG="v0.7.0"
+  export MOCK_GIT_PULL_VERSION="0.8.0"
+  export MOCK_GIT_PULL_HEAD_MSG="chore(release): bump version to 0.8.0"
 }
 
 assert_no_tag_created() {
@@ -390,6 +432,7 @@ if (cd "$work_dir" && "$release_script" tag >"$output_file" 2>"$error_file"); th
   exit 1
 fi
 grep -Fq "working tree is not clean" "$error_file"
+assert_no_pull
 
 # --- Test tag: wrong branch ---
 reset_env
@@ -399,6 +442,22 @@ if (cd "$work_dir" && "$release_script" tag >"$output_file" 2>"$error_file"); th
   exit 1
 fi
 grep -Fq "run from the main branch" "$error_file"
+assert_no_pull
+
+# --- Test tag: pull failure aborts before validating or tagging ---
+reset_env
+export MOCK_GIT_PULL_EXIT=1
+export MOCK_GIT_HEAD_MSG="feat: prior commit on main"
+if (cd "$work_dir" && "$release_script" tag >"$output_file" 2>"$error_file"); then
+  echo "Expected pull failure in tag to fail" >&2
+  exit 1
+fi
+grep -Fq "pull --ff-only" "$git_log"
+if grep -Fq "HEAD is not the version bump commit" "$error_file"; then
+  echo "Unexpected bump validation after failed pull" >&2
+  exit 1
+fi
+assert_no_tag_created
 
 # --- Test tag: tag already exists ---
 reset_env
@@ -464,6 +523,16 @@ grep -Fq "release view v0.7.0" "$gh_log"
 grep -Fq "release edit v0.7.0 --notes Existing release body" "$gh_log"
 grep -Fq "Released v0.7.0" "$output_file"
 
+# --- Test tag: pulls main before reading Cargo.toml and checking bump commit ---
+setup_behind_main
+(cd "$work_dir" && "$release_script" tag >"$output_file" 2>"$error_file")
+
+grep -Fq "pull --ff-only" "$git_log"
+grep -Fq "tag -a v0.8.0 -m v0.8.0" "$git_log"
+grep -Fq "push origin v0.8.0" "$git_log"
+grep -Fq "https://crates.io/api/v1/crates/copilot-powerline/0.8.0" "$curl_log"
+grep -Fq "Released v0.8.0" "$output_file"
+
 # --- Test prepare: --dry-run prints planned commands and leaves state untouched ---
 reset_env
 (cd "$work_dir" && "$release_script" --dry-run prepare 0.8.0 >"$output_file" 2>"$error_file")
@@ -526,10 +595,22 @@ grep -Fq "https://crates.io/api/v1/crates/copilot-powerline/0.7.0" "$output_file
 grep -Fq "gh api repos/xpepper/copilot-powerline/releases/generate-notes" "$output_file"
 grep -Fq "gh release view v0.7.0" "$output_file"
 grep -Fq "gh release edit v0.7.0" "$output_file"
+assert_no_pull
 if grep -Fq "tag -a" "$git_log"; then echo "Unexpected tag in git log" >&2; exit 1; fi
 if grep -Fq "push origin" "$git_log"; then echo "Unexpected push in git log" >&2; exit 1; fi
 if grep -Fq "release edit" "$gh_log"; then echo "Unexpected release edit in gh log" >&2; exit 1; fi
 if grep -Fq "copilot-powerline" "$curl_log"; then echo "Unexpected curl in curl log" >&2; exit 1; fi
+
+# --- Test tag: --dry-run does not pull when local main is behind ---
+setup_behind_main
+(cd "$work_dir" && "$release_script" --dry-run tag >"$output_file" 2>"$error_file")
+assert_no_pull
+grep -Fq 'version = "0.7.0"' "$work_dir/Cargo.toml"
+grep -Fq "warning: tag v0.7.0 already exists (dry-run)" "$error_file"
+grep -Fq "warning: HEAD is not the version bump commit for 0.7.0 (dry-run)" "$error_file"
+grep -Fq "git pull --ff-only" "$output_file"
+grep -Fq "git tag -a v0.7.0 -m v0.7.0" "$output_file"
+assert_no_tag_created
 
 # --- Test tag: --dry-run warns when HEAD is not bump commit without failing ---
 reset_env
