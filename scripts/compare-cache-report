@@ -362,7 +362,7 @@ def compare_drill_down(reference, report, problems):
                 problems.append(
                     f"drill-down, Step #{position}, column {column}: reference {want_cells[column]}, report {steps[position][column]}"
                 )
-    return f"drill-down: Session, {len(keys)} totals, {len(steps)} Steps x {len(STEP_COLUMNS)} columns"
+    return f"drill-down: Session, {len(keys)} totals, {counted(len(steps), 'Step')} x {len(STEP_COLUMNS)} columns"
 
 
 def table(lines):
