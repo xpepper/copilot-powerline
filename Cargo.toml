@@ -6,6 +6,7 @@ edition = "2024"
 rust-version = "1.100"
 description = "A fast, customizable powerline status line for GitHub Copilot CLI"
 license = "MIT"
+homepage = "https://github.com/xpepper/copilot-powerline"
 repository = "https://github.com/xpepper/copilot-powerline"
 readme = "README.md"
 keywords = ["copilot", "github-copilot", "statusline", "powerline", "cli"]
@@ -33,6 +34,10 @@ strip = true
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"
+
+[lints.cargo]
+# dist warns when package.homepage is unset for Homebrew formulas.
+redundant_homepage = "allow"
 
 [lints.clippy]
 fn_params_excessive_bools = "warn"
