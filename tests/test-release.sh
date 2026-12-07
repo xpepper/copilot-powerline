@@ -379,6 +379,8 @@ grep -Fq "build --release" "$cargo_log"
 grep -Fq "publish --dry-run" "$cargo_log"
 grep -Fq "plan" "$dist_log"
 grep -Fq "pr create --base main" "$gh_log"
+grep -Fq "Prepares the 0.8.0 release." "$gh_log"
+if grep -Fq "TL;DR" "$gh_log"; then echo "Unexpected TL;DR in PR body" >&2; exit 1; fi
 
 # --- Test tag: dirty working tree ---
 reset_env
@@ -479,6 +481,8 @@ grep -Fq 'git commit -m "chore(release): bump version to 0.8.0"' "$output_file"
 grep -Fq "cargo publish --dry-run" "$output_file"
 grep -Fq "git push -u origin chore/release-0.8.0" "$output_file"
 grep -Fq "gh pr create --base main" "$output_file"
+grep -Fq "Prepares the 0.8.0 release." "$output_file"
+if grep -Fq "TL;DR" "$output_file"; then echo "Unexpected TL;DR in dry-run PR body" >&2; exit 1; fi
 grep -Fq 'version = "0.7.0"' "$work_dir/Cargo.toml"
 if grep -Fq "checkout" "$git_log"; then echo "Unexpected checkout in git log" >&2; exit 1; fi
 if grep -Fq "commit" "$git_log"; then echo "Unexpected commit in git log" >&2; exit 1; fi
