@@ -131,9 +131,9 @@ prepare() {
     cat <<EOF
 gh pr create --base main \\
   --title "chore(release): bump version to $version" \\
-  --body "TL;DR: bump to $version. Release checks passed locally (fmt, clippy, test, release build, publish dry-run, dist plan).
+  --body "Prepares the $version release. Release checks passed locally (fmt, clippy, test, release build, publish dry-run, dist plan).
 
-Merge, then run \\\`scripts/release.sh tag\\\`."
+Merge this pull request, then run \\\`scripts/release.sh tag\\\` on \\\`main\\\`."
 EOF
     return 0
   fi
@@ -156,9 +156,9 @@ EOF
   git push -u origin "chore/release-$version"
   gh pr create --base main \
     --title "chore(release): bump version to $version" \
-    --body "TL;DR: bump to $version. Release checks passed locally (fmt, clippy, test, release build, publish dry-run, dist plan).
+    --body "Prepares the $version release. Release checks passed locally (fmt, clippy, test, release build, publish dry-run, dist plan).
 
-Merge, then run \`scripts/release.sh tag\`."
+Merge this pull request, then run \`scripts/release.sh tag\` on \`main\`."
 }
 
 require_bump_commit() {
