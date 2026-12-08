@@ -100,7 +100,7 @@ Seven default segments were asked for and six printed: `cache_expiry` hides itse
 sed -n '105,154p' src/main.rs
 ```
 
-```output
+```rust
 fn main() {
     let cli = Cli::parse();
 
@@ -167,7 +167,7 @@ The flags themselves live in `src/cli.rs` (clap derive). The worker flags are `h
 sed -n '4,13p;39,49p;66,72p' src/cli.rs
 ```
 
-```output
+```rust
 #[derive(Parser, Debug)]
 #[command(name = "copilot-powerline")]
 #[command(author, version, about = "Customizable statusline for GitHub Copilot CLI", long_about = None)]
@@ -231,7 +231,7 @@ Options:
 sed -n '84,100p;130,153p' src/config.rs
 ```
 
-```output
+```rust
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
@@ -281,7 +281,7 @@ Every field carries `#[serde(default...)]`, so a partial TOML file is valid and 
 sed -n '705,736p' src/config.rs
 ```
 
-```output
+```rust
 impl Config {
     pub fn from_toml(content: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(content)
@@ -349,7 +349,7 @@ Back in `main`, CLI flags then override the file. One special case: the default 
 sed -n '156,173p' src/main.rs
 ```
 
-```output
+```rust
     let mut config = Config::load_from_file_or_default(cli.config.as_deref());
 
     if let Some(s) = cli.style.and_then(|s| s.parse::<Style>().ok()) {
@@ -429,7 +429,7 @@ With the segment list and palette chosen, `main` reads stdin. `src/input.rs` mod
 sed -n '1,16p;57,71p' src/input.rs
 ```
 
-```output
+```rust
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -490,7 +490,7 @@ The rest of `main` has two phases. First it gathers every piece of data the acti
 sed -n '18,23p' src/segments/mod.rs; echo ...; sed -n '10,16p' src/segments/pr.rs
 ```
 
-```output
+```rust
 /// Whether `name` is one of the `segments` active for the current display
 /// mode. Callers combine it with the segment's own flags to decide whether a
 /// lookup that touches the disk, the database or the network is worth running.
@@ -513,7 +513,7 @@ Here is how `main` uses those gates. The month query only runs when `month_cost`
 sed -n '263,278p;322,346p' src/main.rs
 ```
 
-```output
+```rust
 
     let other_nano = if month_cost::is_visible(&segments, &config.month_cost) {
         let session_id = input.session_id.as_deref();
@@ -565,7 +565,7 @@ A process that lives for a few milliseconds cannot remember anything, yet severa
 sed -n '36,44p;56,92p' src/state.rs
 ```
 
-```output
+```rust
 /// Base directory for state files. Prefers the user-private cache directory
 /// (e.g. `~/.cache` on Linux, `~/Library/Caches` on macOS) over the shared
 /// system temp dir, since the temp dir's predictable, world-writable path
@@ -620,7 +620,7 @@ The core helper is `update_snapshot`: load the previous value, let a pure `asses
 sed -n '111,129p' src/state.rs
 ```
 
-```output
+```rust
 /// Loads the snapshot at `path` (if readable), lets `assess` derive the next
 /// one, and persists it only when it changed. Write failures are ignored: the
 /// status line must render even when the cache dir is read-only.
@@ -657,7 +657,7 @@ Four modules are built on this pattern, each a pure `assess(prev, current...) ->
 sed -n '60,110p' src/cache_trend.rs
 ```
 
-```output
+```rust
 pub fn assess(
     prev: Option<Snapshot>,
     input_tokens: u64,
@@ -748,7 +748,7 @@ State files would pile up forever, so the very last line of `main` calls `state:
 sed -n '174,199p' src/state.rs
 ```
 
-```output
+```rust
 /// Prunes `dir` about once per `PRUNE_INTERVAL`, tracked by the mtime of a
 /// marker file, so the common case costs a single `stat`. Refreshes that
 /// overlap at the moment the marker goes stale may each scan once; the scan
@@ -785,7 +785,7 @@ Session Spend comes straight from the payload (`ai_used.total_nano_aiu`). Month 
 sed -n '9,44p' src/db.rs
 ```
 
-```output
+```rust
 /// Opens Copilot's database read-only, waiting at most 500 ms for a lock
 /// that Copilot holds while it writes.
 fn open_read_only(db_path: &Path) -> rusqlite::Result<Connection> {
@@ -830,7 +830,7 @@ That table has no index on `created_at`, so the query is a full scan that used t
 sed -n '21,30p' src/month_spend.rs
 ```
 
-```output
+```rust
 /// Keeps `prev` while it is younger than the TTL, otherwise runs `query`.
 pub fn assess(prev: Option<Snapshot>, now: u64, query: impl FnOnce() -> u64) -> Snapshot {
     match prev {
@@ -873,7 +873,7 @@ The payload has session totals but nothing per Step: no timestamps, no model per
 sed -n '1,12p' src/events.rs
 ```
 
-```output
+```rust
 //! Reads Copilot CLI's event log (`events.jsonl`) for what the status line
 //! payload does not carry.
 //!
@@ -894,7 +894,7 @@ The log grows for the life of a session and can reach many megabytes, so re-pars
 sed -n '371,397p' src/events.rs
 ```
 
-```output
+```rust
 /// What the status line has made of a Session's Event Log so far. One is
 /// saved per Session between Refreshes.
 ///
@@ -930,7 +930,7 @@ pub struct Summary {
 sed -n '473,530p' src/events.rs
 ```
 
-```output
+```rust
 fn update(
     saved: Option<Summary>,
     file: &mut File,
@@ -997,7 +997,7 @@ Parsing every line as JSON would be wasteful when most lines are irrelevant. Cop
 sed -n '546,561p' src/events.rs
 ```
 
-```output
+```rust
 /// An Event Log line that starts with its type field, as Copilot CLI writes
 /// every one.
 const TYPE_FIRST: &[u8] = br#"{"type":""#;
@@ -1022,7 +1022,7 @@ fn kind(line: &[u8]) -> Option<Cow<'_, str>> {
 sed -n '399,424p' src/events.rs
 ```
 
-```output
+```rust
 impl Summary {
     /// Folds one whole line of the Event Log into the summary.
     fn fold(&mut self, line: &[u8], now: u64, visible_seconds: u64) {
@@ -1062,7 +1062,7 @@ Four consumers read that one `Summary`:
 sed -n '110,130p' src/flash.rs
 ```
 
-```output
+```rust
 /// The first cause that applies when nothing was compacted, in order of how
 /// surely it empties the cache.
 fn cause_of(step: &Step, previous: &Step) -> Option<Cause> {
@@ -1146,7 +1146,7 @@ Note the `0s`: the idle time comes from `src/idle.rs`, the time since *this stat
 sed -n '24,42p' src/segments/cache_expiry.rs
 ```
 
-```output
+```rust
 pub fn render_cache_expiry_segment(
     ctx: &ContextWindow,
     idle_seconds: Option<u64>,
@@ -1178,7 +1178,7 @@ First, the Refresh never even spawns `git` to learn the branch. `src/git.rs` wal
 sed -n '12,25p' src/git.rs
 ```
 
-```output
+```rust
 /// Reads `HEAD` without spawning a subprocess.
 pub fn read_head(start_path: &Path) -> Option<Head> {
     let (_, git_dir) = find_git_dir(start_path)?;
@@ -1201,7 +1201,7 @@ The hot-path side of the pattern returns whatever is cached, fresh or stale, and
 sed -n '128,158p' src/worker.rs
 ```
 
-```output
+```rust
 /// Reads the cache entry at `cache_path` and, when it is missing or
 /// `cache_ttl_seconds` old, starts a refresh through `spawn_refresh` (see
 /// `refresh_if_stale`). Never waits for the refresh: returns whatever was
@@ -1241,7 +1241,7 @@ Many Refreshes can fire close together, so `try_claim_spawn` makes sure only one
 sed -n '172,210p' src/worker.rs
 ```
 
-```output
+```rust
 /// Atomically claims the right to spawn a background refresh for
 /// `cache_path`. Returns true if this call won the claim, false if another
 /// process already holds a live claim (or won a concurrent race for a new
@@ -1289,7 +1289,7 @@ The worker itself is spawned with all stdio set to null, so it never holds Copil
 sed -n '14,21p;53,64p' src/worker.rs
 ```
 
-```output
+```rust
 /// Minimum time between two background refreshes of one cache, even while
 /// they keep failing.
 pub const THROTTLE_SECONDS: u64 = 15;
@@ -1353,7 +1353,7 @@ The worker side of `pr` (`src/github.rs`) adds two robustness rules. A failed `g
 sed -n '192,204p;220,260p' src/github.rs
 ```
 
-```output
+```rust
 /// The cache entry a refresh produces. A failed `gh pr view` keeps the last
 /// known PR (backing off for `cache_ttl_seconds`) instead of hiding the
 /// segment on a transient error.
@@ -1416,7 +1416,7 @@ Because that cache file is on disk, a local process could tamper with it. The `p
 sed -n '17,36p' src/segments/pr.rs
 ```
 
-```output
+```rust
 /// Returns true if `url` is safe to splice into a raw terminal escape
 /// sequence: a `https://github.com` URL containing no control characters.
 ///
@@ -1447,7 +1447,7 @@ With all data gathered (and the optional payload log written, section 12), `main
 sed -n '391,415p' src/main.rs; echo '    ...'; sed -n '536,545p' src/main.rs
 ```
 
-```output
+```rust
     let mut rendered_segments = Vec::new();
 
     for seg in &segments {
@@ -1492,7 +1492,7 @@ A segment renderer takes its data, its own config section, the icon set and the 
 sed -n '8,23p;46,72p' src/segments/tokens.rs
 ```
 
-```output
+```rust
 pub fn format_tokens(n: Option<u64>) -> String {
     let count = match n {
         Some(v) if v > 0 => v,
@@ -1544,7 +1544,7 @@ Money is the one place where the formatting is subtle, so it is shared in `src/s
 sed -n '22,46p' src/segments/spend_format.rs
 ```
 
-```output
+```rust
 /// `usd` as text: `currency_symbol`, then the amount with `decimal_places`
 /// decimals, e.g. `$12.30`. An amount above zero that would show only zeros
 /// reads as less than the smallest step shown, `<$0.01`, so money that was
@@ -1609,7 +1609,7 @@ Finally `src/renderer.rs` joins the rendered segments according to the Style:
 sed -n '4,31p' src/renderer.rs
 ```
 
-```output
+```rust
 pub fn render_segments(segments: &[String], style: Style, palette: &Palette) -> String {
     if segments.is_empty() {
         return String::new();
@@ -1685,7 +1685,7 @@ The second half of the binary looks backwards instead of at the live session. `c
 sed -n '40,68p' src/cache_report/mod.rs
 ```
 
-```output
+```rust
 /// The report on the Steps of the last `days` days before `now_secs` (Unix
 /// seconds), or of all history when `days` is 0, read from the database at
 /// `db_path`. It lists the `top` most expensive Sessions. Returns the text to
@@ -1723,7 +1723,7 @@ All the analysis happens in `steps::price_steps`, which walks the rows in order 
 sed -n '77,121p' src/cache_report/steps.rs
 ```
 
-```output
+```rust
 /// Prices `rows`, given in the order they were recorded. A Step is compared
 /// with the previous Step of the same Session, agent and model.
 pub fn price_steps(rows: &[UsageRow]) -> Result<Vec<PricedStep>, String> {
@@ -1769,6 +1769,7 @@ pub fn price_steps(rows: &[UsageRow]) -> Result<Vec<PricedStep>, String> {
         steps.push(details.priced(row, prefix_loss_cost_usd, step_gap, counted_step_gap_ms));
     }
     Ok(steps)
+}
 ```
 
 A Step is a Prefix Loss when both prompts hold at least 10k tokens, it is not a deliberate compaction, and it read less than half of the previous prompt from the cache. Its cost is the lost prefix priced at whatever rate it was actually re-paid at (1-hour cache write, 5-minute cache write, or plain input), minus the cache-read rate it should have paid:
@@ -1777,7 +1778,7 @@ A Step is a Prefix Loss when both prompts hold at least 10k tokens, it is not a 
 sed -n '238,267p' src/cache_report/steps.rs
 ```
 
-```output
+```rust
 
     /// Whether this Step and the Step before it, which sent
     /// `previous_prompt` tokens, both sent enough to tell a Prefix Loss.
@@ -1919,7 +1920,7 @@ tests/tool_overhead_wiring.rs
 grep -n -A3 '^fn \|#\[test\]' tests/repo_rules.rs | head -20
 ```
 
-```output
+```rust
 4:#[test]
 5:fn rusqlite_keeps_sqlite_bundled() {
 6-    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
