@@ -199,7 +199,12 @@ impl Sandbox {
     /// Runs the binary with `args` and no stdin, returning the whole output so
     /// a test can check the exit status and stderr as well as stdout.
     pub fn run(&self, args: &[&str]) -> Output {
-        self.command(args, &[])
+        self.run_with_env(args, &[])
+    }
+
+    /// Like `run`, with extra environment variables set on the child.
+    pub fn run_with_env(&self, args: &[&str], envs: &[(&str, &Path)]) -> Output {
+        self.command(args, envs)
             .stdin(Stdio::null())
             .output()
             .unwrap()

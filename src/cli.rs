@@ -69,6 +69,12 @@ pub enum Command {
     /// Prompt Cache saved against the No-Cache Price, the Prefix Loss Cost,
     /// and the Prefix Loss rate by Step Gap
     Report(ReportArgs),
+    /// Check the status-line setup
+    Doctor {
+        /// Path to TOML configuration file
+        #[arg(short, long, value_name = "FILE")]
+        config: Option<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug)]

@@ -9,6 +9,7 @@ mod cli;
 mod config;
 mod cycle_usage;
 mod db;
+mod doctor;
 mod events;
 mod flash;
 mod git;
@@ -104,6 +105,10 @@ fn init_config(target: Option<&Path>) -> Result<(), String> {
 
 fn main() {
     let cli = Cli::parse();
+
+    if let Some(Command::Doctor { config }) = cli.command {
+        std::process::exit(doctor::run(config.as_deref()));
+    }
 
     if let Some(cache_path) = cli.fetch_pr_cache {
         let repo_dir = cli.repo_dir.unwrap_or_else(|| PathBuf::from("."));

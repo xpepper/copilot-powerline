@@ -8,7 +8,7 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// Minimum time between two background refreshes of one cache, even while
@@ -84,10 +84,30 @@ pub fn output_with_timeout(command: &mut Command, timeout: Duration) -> Option<O
         buf
     });
 
+    let status = wait_with_timeout(&mut child, timeout)?;
+    Some(Output {
+        status,
+        stdout: reader.join().ok()?,
+        stderr: Vec::new(),
+    })
+}
+
+/// Runs a command with no attached streams and returns its exit status.
+pub fn status_with_timeout(command: &mut Command, timeout: Duration) -> Option<ExitStatus> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    wait_with_timeout(&mut child, timeout)
+}
+
+fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
     let deadline = Instant::now() + timeout;
-    let status = loop {
+    loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => return Some(status),
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(25));
             }
@@ -97,12 +117,7 @@ pub fn output_with_timeout(command: &mut Command, timeout: Duration) -> Option<O
                 return None;
             }
         }
-    };
-    Some(Output {
-        status,
-        stdout: reader.join().ok()?,
-        stderr: Vec::new(),
-    })
+    }
 }
 
 /// Writes `entry` to `cache_path` best-effort. Leaves the claim `.lock` in

@@ -1,5 +1,11 @@
 use serde::{Deserialize, Serialize};
+use std::io;
 use std::path::{Path, PathBuf};
+
+pub enum ConfigLoadError {
+    Read(io::Error),
+    Parse(toml::de::Error),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -729,9 +735,13 @@ impl Config {
 
     pub fn load_from_file_or_default(path: Option<&Path>) -> Self {
         Self::resolve_path(path)
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|content| Self::from_toml(&content).ok())
+            .and_then(|p| Self::load_from_file(&p).ok())
             .unwrap_or_default()
+    }
+
+    pub fn load_from_file(path: &Path) -> Result<Self, ConfigLoadError> {
+        let content = std::fs::read_to_string(path).map_err(ConfigLoadError::Read)?;
+        Self::from_toml(&content).map_err(ConfigLoadError::Parse)
     }
 }
 

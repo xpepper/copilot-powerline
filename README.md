@@ -418,6 +418,8 @@ Without `--all-steps`, the list holds only the first step, every Prefix Loss, ev
 
 ## Troubleshooting
 
+Run `copilot-powerline doctor` to check your config, Copilot CLI's status-line command and refresh interval, the local Session database, and GitHub CLI authentication. Use `copilot-powerline doctor --config FILE` to check a different Powerline config. The command exits with status 1 if any check reports a problem. Warnings leave the exit status at 0.
+
 - **Icons look like question marks or boxes?**
   Make sure your terminal font is a [Nerd Font](https://www.nerdfonts.com/) (such as *JetBrainsMono Nerd Font*, *Hack Nerd Font*, or *FiraCode Nerd Font*). Alternatively, switch to emoji icons by setting `icon_set = "emoji"` or plain text with `icon_set = "plain"` in `powerline.toml`.
 
