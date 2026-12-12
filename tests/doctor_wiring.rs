@@ -86,7 +86,15 @@ fn doctor_flags_a_command_that_cannot_render_the_status_line() {
     sandbox.create_default_db();
     let binary = env!("CARGO_BIN_EXE_copilot-powerline");
 
-    for args in ["--config", "report", "--init"] {
+    for args in [
+        "--config",
+        "report",
+        "--init",
+        "--toggle",
+        "--fetch-pr-cache cache",
+        "--fetch-cycle-usage cache",
+        "--fetch-branch-size cache",
+    ] {
         write_settings(&sandbox, &format!("\"{binary}\" {args}"), 30);
         let output = sandbox.run_with_env(&["doctor"], &[("PATH", sandbox.home())]);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -96,6 +104,43 @@ fn doctor_flags_a_command_that_cannot_render_the_status_line() {
             stdout.contains(
                 "problem Copilot CLI: statusLine.command does not render the status line"
             ),
+            "{args}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn doctor_uses_defaults_when_the_default_config_is_missing() {
+    let sandbox = Sandbox::new();
+    sandbox.create_default_db();
+    let binary = env!("CARGO_BIN_EXE_copilot-powerline");
+    write_settings(&sandbox, &format!("\"{binary}\""), 30);
+
+    let output = sandbox.run_with_env(&["doctor"], &[("PATH", sandbox.home())]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        stdout.contains("ok Config: ~/.copilot/powerline.toml is missing, using built-in defaults"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn doctor_reports_an_unreadable_default_config_or_a_missing_explicit_config() {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(sandbox.copilot_dir().join("powerline.toml")).unwrap();
+
+    for (args, file) in [
+        (&["doctor"][..], "~/.copilot/powerline.toml"),
+        (&["doctor", "--config", "missing.toml"][..], "missing.toml"),
+    ] {
+        let output = sandbox.run_with_env(args, &[("PATH", sandbox.home())]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            stdout.starts_with(&format!("problem Config: cannot read {file}")),
             "{stdout}"
         );
     }

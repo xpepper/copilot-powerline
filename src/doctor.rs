@@ -323,7 +323,7 @@ mod tests {
             format!("\"{}\" --theme nord", exe.display()),
             "~/path\\ with\\ spaces/copilot-powerline".into(),
         ] {
-            write_settings(&settings, &command, Some(30.into()));
+            write_settings(&settings, "command", &command, Some(30.into()));
 
             let (status, message) = check_settings(Some(&settings), Some(&home), Some(&exe), None);
             assert_eq!(status, Status::Ok, "{command}: {message}");
@@ -345,7 +345,12 @@ mod tests {
             (Some(2.5.into()), "expected a whole number"),
             (Some(2_147_484.into()), "expected a whole number"),
         ] {
-            write_settings(&settings, &format!("\"{}\"", exe.display()), interval);
+            write_settings(
+                &settings,
+                "command",
+                &format!("\"{}\"", exe.display()),
+                interval,
+            );
             let (status, message) = check_settings(Some(&settings), None, Some(&exe), None);
             assert_eq!(status, Status::Warning);
             assert!(
@@ -353,6 +358,27 @@ mod tests {
                 "{message}"
             );
         }
+    }
+
+    #[test]
+    fn settings_reject_the_wrong_status_line_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = env::current_exe().unwrap().canonicalize().unwrap();
+        let settings = dir.path().join("settings.json");
+        write_settings(
+            &settings,
+            "builtin",
+            &format!("\"{}\"", exe.display()),
+            Some(30.into()),
+        );
+
+        let (status, message) = check_settings(Some(&settings), None, Some(&exe), None);
+
+        assert_eq!(status, Status::Problem, "{message}");
+        assert!(
+            message.contains("set statusLine.type to command"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -381,9 +407,9 @@ mod tests {
 
     // Helpers.
 
-    fn write_settings(path: &Path, command: &str, interval: Option<Value>) {
+    fn write_settings(path: &Path, kind: &str, command: &str, interval: Option<Value>) {
         let mut settings = serde_json::json!({
-            "statusLine": {"type": "command", "command": command}
+            "statusLine": {"type": kind, "command": command}
         });
         if let Some(interval) = interval {
             settings["statusLine"]["refreshInterval"] = interval;
