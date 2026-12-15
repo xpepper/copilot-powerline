@@ -55,8 +55,8 @@ pub fn render_pr_segment(
     };
 
     let pr_text = format!("#{}", pr.number);
-    // The state tints the number; without one to show it keeps the segment's
-    // own colour.
+    // The Pull Request State or the Review State tints the number; with
+    // neither to show it keeps the segment's own colour.
     let number_colour = state_label(pr, palette).map_or(palette.pr, |(_, colour)| colour);
 
     let formatted_pr = if palette.reset.is_empty() {
@@ -81,8 +81,8 @@ pub fn render_pr_segment(
 }
 
 /// The word and colour for a merged or closed Pull Request State, or else for
-/// the Review State. None for an open PR with no deciding review, and for an
-/// unknown state.
+/// the Review State, if there is one. A cache file written before the Pull
+/// Request State was stored can still hold a Review State, which then shows.
 fn state_label(pr: &PullRequestInfo, palette: &Palette) -> Option<(&'static str, &'static str)> {
     match pr.state {
         Some(PullRequestState::Merged) => return Some(("merged", palette.pr_merged)),
@@ -96,9 +96,10 @@ fn state_label(pr: &PullRequestInfo, palette: &Palette) -> Option<(&'static str,
     })
 }
 
-/// The state and Unresolved Threads shown after the number. The state is
-/// spelled out when asked for, and when the number's tint cannot tell it: the
-/// palette has no colours, or the PR is closed (the same grey as a draft).
+/// The word from `state_label` and the Unresolved Threads, shown after the
+/// number. The word shows when asked for, and when the number's tint cannot
+/// tell the state: the palette has no colours, or the PR is closed (the same
+/// grey as a draft).
 fn detail_parts(
     pr: &PullRequestInfo,
     config: &PrConfig,
@@ -286,19 +287,8 @@ mod tests {
         let quiet = render_pr_segment(Some(&pr), &colour_only(), IconSet::Plain, &p).unwrap();
         assert!(!quiet.contains("approved"));
 
-        let cfg = PrConfig {
-            show_review_state: true,
-            ..colour_only()
-        };
-        let worded = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
-        assert!(
-            worded.ends_with(&format!(
-                "{c}#50{r} · {c}approved{r}",
-                c = p.pr_approved,
-                r = p.reset
-            )),
-            "{worded:?}"
-        );
+        let worded = render_pr_segment(Some(&pr), &colour_and_word(), IconSet::Plain, &p).unwrap();
+        assert_number_and_word(&worded, "approved", p.pr_approved, &p);
     }
 
     #[test]
@@ -329,19 +319,8 @@ mod tests {
             "{quiet:?}"
         );
 
-        let cfg = PrConfig {
-            show_review_state: true,
-            ..colour_only()
-        };
-        let worded = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
-        assert!(
-            worded.ends_with(&format!(
-                "{c}#50{r} · {c}merged{r}",
-                c = p.pr_merged,
-                r = p.reset
-            )),
-            "{worded:?}"
-        );
+        let worded = render_pr_segment(Some(&pr), &colour_and_word(), IconSet::Plain, &p).unwrap();
+        assert_number_and_word(&worded, "merged", p.pr_merged, &p);
     }
 
     #[test]
@@ -351,13 +330,29 @@ mod tests {
 
         let rendered = render_pr_segment(Some(&pr), &colour_only(), IconSet::Plain, &p).unwrap();
 
+        assert_number_and_word(&rendered, "closed", p.pr_closed, &p);
+    }
+
+    #[test]
+    fn test_render_pr_unknown_state_shows_a_cached_review_state_or_else_the_segment_colour() {
+        let p = Palette::for_theme("nord");
+        let render = |review_state| {
+            let pr = PullRequestInfo {
+                state: None,
+                ..reviewed_pr(review_state, None)
+            };
+            render_pr_segment(Some(&pr), &colour_only(), IconSet::Plain, &p).unwrap()
+        };
+
+        let approved = render(Some(ReviewState::Approved));
         assert!(
-            rendered.ends_with(&format!(
-                "{c}#50{r} · {c}closed{r}",
-                c = p.pr_closed,
-                r = p.reset
-            )),
-            "{rendered:?}"
+            approved.ends_with(&format!("{}#50{}", p.pr_approved, p.reset)),
+            "{approved:?}"
+        );
+        let none = render(None);
+        assert!(
+            none.ends_with(&format!("{}#50{}", p.pr, p.reset)),
+            "{none:?}"
         );
     }
 
@@ -522,5 +517,21 @@ mod tests {
             hyperlinks: false,
             ..Default::default()
         }
+    }
+
+    /// Like `colour_only`, with the state spelled out after the number.
+    fn colour_and_word() -> PrConfig {
+        PrConfig {
+            show_review_state: true,
+            ..colour_only()
+        }
+    }
+
+    fn assert_number_and_word(rendered: &str, word: &str, colour: &str, palette: &Palette) {
+        let r = palette.reset;
+        assert!(
+            rendered.ends_with(&format!("{colour}#50{r} · {colour}{word}{r}")),
+            "{rendered:?}"
+        );
     }
 }
