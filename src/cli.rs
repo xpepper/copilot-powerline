@@ -63,6 +63,19 @@ pub struct Cli {
     pub show_unresolved: bool,
 }
 
+impl Cli {
+    /// Whether these arguments render the status line, rather than run a
+    /// subcommand, `--init`, `--toggle` or a background worker.
+    pub fn renders_status_line(&self) -> bool {
+        self.command.is_none()
+            && !self.init
+            && !self.toggle
+            && self.fetch_pr_cache.is_none()
+            && self.fetch_cycle_usage.is_none()
+            && self.fetch_branch_size.is_none()
+    }
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Print the Cache Cost Report: spend by model and by Session, what the

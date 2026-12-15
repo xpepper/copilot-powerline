@@ -58,8 +58,7 @@ fn read_stdin() -> String {
 }
 
 fn detect_copilot_theme() -> Option<String> {
-    let settings_path = dirs::home_dir()?.join(".copilot").join("settings.json");
-    let content = std::fs::read_to_string(settings_path).ok()?;
+    let content = std::fs::read_to_string(config::copilot_settings_path()?).ok()?;
     let val: serde_json::Value = serde_json::from_str(&content).ok()?;
     val.get("theme")
         .and_then(|t| t.as_str())
@@ -106,10 +105,6 @@ fn init_config(target: Option<&Path>) -> Result<(), String> {
 fn main() {
     let cli = Cli::parse();
 
-    if let Some(Command::Doctor { config }) = cli.command {
-        std::process::exit(doctor::run(config.as_deref()));
-    }
-
     if let Some(cache_path) = cli.fetch_pr_cache {
         let repo_dir = cli.repo_dir.unwrap_or_else(|| PathBuf::from("."));
         github::fetch_and_write_pr_cache(&repo_dir, &cache_path, cli.show_unresolved);
@@ -131,23 +126,29 @@ fn main() {
         return;
     }
 
-    if let Some(Command::Report(args)) = cli.command {
-        let db_path = args
-            .db
-            .or_else(db::default_db_path)
-            .unwrap_or_else(|| PathBuf::from("session-store.db"));
-        let report = match &args.session {
-            Some(prefix) => cache_report::run_session(&db_path, prefix, args.all_steps),
-            None => cache_report::run(&db_path, args.days, args.top, github::current_timestamp()),
-        };
-        match report {
-            Ok(report) => print!("{report}"),
-            Err(failure) => {
-                eprintln!("{}", failure.message);
-                std::process::exit(failure.exit_code);
+    match cli.command {
+        Some(Command::Doctor { config }) => std::process::exit(doctor::run(config.as_deref())),
+        Some(Command::Report(args)) => {
+            let db_path = args
+                .db
+                .or_else(db::default_db_path)
+                .unwrap_or_else(|| PathBuf::from("session-store.db"));
+            let report = match &args.session {
+                Some(prefix) => cache_report::run_session(&db_path, prefix, args.all_steps),
+                None => {
+                    cache_report::run(&db_path, args.days, args.top, github::current_timestamp())
+                }
+            };
+            match report {
+                Ok(report) => print!("{report}"),
+                Err(failure) => {
+                    eprintln!("{}", failure.message);
+                    std::process::exit(failure.exit_code);
+                }
             }
+            return;
         }
-        return;
+        None => {}
     }
 
     if cli.init {
