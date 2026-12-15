@@ -244,10 +244,10 @@ fn check_command(status_line: &Value, environment: &Environment) -> Check {
 /// The words of a command that starts a program directly.
 ///
 /// `None` when only a shell can tell what it runs: expansions, redirections,
-/// several commands, variable assignments or `exec`.
-#[cfg(unix)]
+/// several commands, variable assignments or `exec`. Always `None` outside
+/// Unix, where shells split words by other rules.
 fn split_direct_invocation(command: &str) -> Option<Vec<String>> {
-    if command.contains(['$', '`', '|', '&', ';', '<', '>', '(', ')', '\n']) {
+    if cfg!(not(unix)) || command.contains(['$', '`', '|', '&', ';', '<', '>', '(', ')', '\n']) {
         return None;
     }
     shlex::split(command).filter(|words| {
@@ -255,12 +255,6 @@ fn split_direct_invocation(command: &str) -> Option<Vec<String>> {
             .first()
             .is_some_and(|program| program != "exec" && !program.contains('='))
     })
-}
-
-/// Windows shells split words by other rules, which are not implemented.
-#[cfg(not(unix))]
-fn split_direct_invocation(_command: &str) -> Option<Vec<String>> {
-    None
 }
 
 /// The file that `program` starts, with symlinks resolved.
@@ -344,7 +338,8 @@ fn check_gh(gh: Option<Command>) -> Check {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
     use serde_json::json;
