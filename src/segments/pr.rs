@@ -1,6 +1,6 @@
 use super::is_listed;
 use crate::config::{IconSet, PrConfig};
-use crate::github::{PullRequestInfo, ReviewState};
+use crate::github::{PullRequestInfo, PullRequestState, ReviewState};
 use crate::icons::pr_icon;
 use crate::theme::Palette;
 
@@ -55,11 +55,9 @@ pub fn render_pr_segment(
     };
 
     let pr_text = format!("#{}", pr.number);
-    // The review state tints the number; without a state it keeps the
-    // segment's own colour.
-    let number_colour = pr
-        .review_state
-        .map_or(palette.pr, |state| review_colour(state, palette));
+    // The state tints the number; without one to show it keeps the segment's
+    // own colour.
+    let number_colour = state_label(pr, palette).map_or(palette.pr, |(_, colour)| colour);
 
     let formatted_pr = if palette.reset.is_empty() {
         // Plain theme without escape codes.
@@ -76,37 +74,42 @@ pub fn render_pr_segment(
     };
 
     let mut rendered = format!("{}{}", icon_part, formatted_pr);
-    for (text, color) in review_parts(pr, config, palette) {
+    for (text, color) in detail_parts(pr, config, palette) {
         rendered.push_str(&format!(" · {}{}{}", color, text, palette.reset));
     }
     Some(rendered)
 }
 
-fn review_colour(state: ReviewState, palette: &Palette) -> &'static str {
-    match state {
-        ReviewState::Draft => palette.pr_draft,
-        ReviewState::Approved => palette.pr_approved,
-        ReviewState::ChangesRequested => palette.pr_changes_requested,
+/// The word and colour for a merged or closed Pull Request State, or else for
+/// the Review State. None for an open PR with no deciding review, and for an
+/// unknown state.
+fn state_label(pr: &PullRequestInfo, palette: &Palette) -> Option<(&'static str, &'static str)> {
+    match pr.state {
+        Some(PullRequestState::Merged) => return Some(("merged", palette.pr_merged)),
+        Some(PullRequestState::Closed) => return Some(("closed", palette.pr_closed)),
+        Some(PullRequestState::Open) | None => {}
     }
+    pr.review_state.map(|state| match state {
+        ReviewState::Draft => ("draft", palette.pr_draft),
+        ReviewState::Approved => ("approved", palette.pr_approved),
+        ReviewState::ChangesRequested => ("changes requested", palette.pr_changes_requested),
+    })
 }
 
-/// The Review State and Unresolved Threads shown after the number. The
-/// state is spelled out when asked for, and when the palette has no colours
-/// (the number's tint is then the only signal there would be).
-fn review_parts(
+/// The state and Unresolved Threads shown after the number. The state is
+/// spelled out when asked for, and when the number's tint cannot tell it: the
+/// palette has no colours, or the PR is closed (the same grey as a draft).
+fn detail_parts(
     pr: &PullRequestInfo,
     config: &PrConfig,
     palette: &Palette,
 ) -> Vec<(String, &'static str)> {
     let mut parts = Vec::new();
-    let spell_out = config.show_review_state || palette.reset.is_empty();
-    if let Some(state) = pr.review_state.filter(|_| spell_out) {
-        let text = match state {
-            ReviewState::Draft => "draft",
-            ReviewState::Approved => "approved",
-            ReviewState::ChangesRequested => "changes requested",
-        };
-        parts.push((text.to_string(), review_colour(state, palette)));
+    let spell_out = config.show_review_state
+        || palette.reset.is_empty()
+        || pr.state == Some(PullRequestState::Closed);
+    if let Some((word, colour)) = state_label(pr, palette).filter(|_| spell_out) {
+        parts.push((word.to_string(), colour));
     }
     if let Some(threads) = pr
         .unresolved_threads
@@ -199,6 +202,7 @@ mod tests {
         let pr = PullRequestInfo {
             number: 50,
             url: "https://github.com/org/repo/pull/50\x1b]52;c;ZXZpbA==\x07".to_string(),
+            state: None,
             review_state: None,
             unresolved_threads: None,
         };
@@ -312,6 +316,60 @@ mod tests {
             render(ReviewState::ChangesRequested),
             "PR #50 · changes requested"
         );
+    }
+
+    #[test]
+    fn test_render_pr_merged_is_told_by_its_colour_and_spelled_out_when_asked() {
+        let p = Palette::for_theme("nord");
+        let pr = pr_in_state(PullRequestState::Merged);
+
+        let quiet = render_pr_segment(Some(&pr), &colour_only(), IconSet::Plain, &p).unwrap();
+        assert!(
+            quiet.ends_with(&format!("{}#50{}", p.pr_merged, p.reset)),
+            "{quiet:?}"
+        );
+
+        let cfg = PrConfig {
+            show_review_state: true,
+            ..colour_only()
+        };
+        let worded = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
+        assert!(
+            worded.ends_with(&format!(
+                "{c}#50{r} · {c}merged{r}",
+                c = p.pr_merged,
+                r = p.reset
+            )),
+            "{worded:?}"
+        );
+    }
+
+    #[test]
+    fn test_render_pr_closed_is_always_spelled_out() {
+        let p = Palette::for_theme("nord");
+        let pr = pr_in_state(PullRequestState::Closed);
+
+        let rendered = render_pr_segment(Some(&pr), &colour_only(), IconSet::Plain, &p).unwrap();
+
+        assert!(
+            rendered.ends_with(&format!(
+                "{c}#50{r} · {c}closed{r}",
+                c = p.pr_closed,
+                r = p.reset
+            )),
+            "{rendered:?}"
+        );
+    }
+
+    #[test]
+    fn test_render_pr_plain_theme_spells_out_merged_and_closed() {
+        let cfg = PrConfig::default();
+        let p = Palette::for_theme("plain");
+        let render =
+            |state| render_pr_segment(Some(&pr_in_state(state)), &cfg, IconSet::Plain, &p).unwrap();
+
+        assert_eq!(render(PullRequestState::Merged), "PR #50 · merged");
+        assert_eq!(render(PullRequestState::Closed), "PR #50 · closed");
     }
 
     #[test]
@@ -436,8 +494,16 @@ mod tests {
         PullRequestInfo {
             number: 50,
             url: "https://github.com/xpepper/copilot-powerline/pull/50".to_string(),
+            state: Some(PullRequestState::Open),
             review_state,
             unresolved_threads: unresolved.map(|(count, more)| UnresolvedThreads { count, more }),
+        }
+    }
+
+    fn pr_in_state(state: PullRequestState) -> PullRequestInfo {
+        PullRequestInfo {
+            state: Some(state),
+            ..reviewed_pr(None, None)
         }
     }
 

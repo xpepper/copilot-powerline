@@ -628,9 +628,10 @@ pub struct PrConfig {
     pub hyperlinks: bool,
     #[serde(default = "default_pr_cache_ttl")]
     pub cache_ttl_seconds: u64,
-    /// Spell out the Review State (draft, approved, changes requested)
-    /// after the number. The number is tinted by it either way, and a
-    /// palette without colours always spells it out.
+    /// Spell out the Review State (draft, approved, changes requested), or
+    /// `merged`, after the number. The number is tinted by it either way, and
+    /// a palette without colours always spells it out. `closed` is always
+    /// spelled out, as its grey is also the colour of a draft.
     #[serde(default)]
     pub show_review_state: bool,
     /// Show the count of Unresolved Threads. Off (the default) also skips
