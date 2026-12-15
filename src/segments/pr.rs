@@ -259,10 +259,7 @@ mod tests {
             let pr = reviewed_pr(Some(state), None);
             let rendered = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
 
-            assert!(
-                rendered.ends_with(&format!("{colour}#50{}", p.reset)),
-                "{rendered:?}"
-            );
+            assert_number_only(&rendered, colour, &p);
         }
     }
 
@@ -273,10 +270,7 @@ mod tests {
 
         let rendered = render_pr_segment(Some(&pr), &colour_only(), IconSet::Plain, &p).unwrap();
 
-        assert!(
-            rendered.ends_with(&format!("{}#50{}", p.pr, p.reset)),
-            "{rendered:?}"
-        );
+        assert_number_only(&rendered, p.pr, &p);
     }
 
     #[test]
@@ -314,10 +308,7 @@ mod tests {
         let pr = pr_in_state(PullRequestState::Merged);
 
         let quiet = render_pr_segment(Some(&pr), &colour_only(), IconSet::Plain, &p).unwrap();
-        assert!(
-            quiet.ends_with(&format!("{}#50{}", p.pr_merged, p.reset)),
-            "{quiet:?}"
-        );
+        assert_number_only(&quiet, p.pr_merged, &p);
 
         let worded = render_pr_segment(Some(&pr), &colour_and_word(), IconSet::Plain, &p).unwrap();
         assert_number_and_word(&worded, "merged", p.pr_merged, &p);
@@ -345,15 +336,9 @@ mod tests {
         };
 
         let approved = render(Some(ReviewState::Approved));
-        assert!(
-            approved.ends_with(&format!("{}#50{}", p.pr_approved, p.reset)),
-            "{approved:?}"
-        );
+        assert_number_only(&approved, p.pr_approved, &p);
         let none = render(None);
-        assert!(
-            none.ends_with(&format!("{}#50{}", p.pr, p.reset)),
-            "{none:?}"
-        );
+        assert_number_only(&none, p.pr, &p);
     }
 
     #[test]
@@ -525,6 +510,13 @@ mod tests {
             show_review_state: true,
             ..colour_only()
         }
+    }
+
+    fn assert_number_only(rendered: &str, colour: &str, palette: &Palette) {
+        assert!(
+            rendered.ends_with(&format!("{colour}#50{}", palette.reset)),
+            "{rendered:?}"
+        );
     }
 
     fn assert_number_and_word(rendered: &str, word: &str, colour: &str, palette: &Palette) {
