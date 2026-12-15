@@ -64,8 +64,10 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Whether these arguments render the status line, rather than run a
-    /// subcommand, `--init`, `--toggle` or a background worker.
+    /// Whether these arguments render the status line.
+    ///
+    /// They do not when they name a subcommand, `--init`, `--toggle` or a
+    /// background worker.
     pub fn renders_status_line(&self) -> bool {
         self.command.is_none()
             && !self.init

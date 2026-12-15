@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub enum ConfigLoadError {
     Read(io::Error),
+    /// The file is not valid TOML, or a value has the wrong type.
     Parse {
         error: toml::de::Error,
         /// Where the error starts, counted from 1, when the parser reports it.
@@ -750,6 +751,7 @@ impl Config {
             .unwrap_or_default()
     }
 
+    /// Loads the config at `path`, or says why it cannot be used.
     pub fn load_from_file(path: &Path) -> Result<Self, ConfigLoadError> {
         let content = std::fs::read_to_string(path).map_err(ConfigLoadError::Read)?;
         Self::from_toml(&content).map_err(|error| ConfigLoadError::Parse {

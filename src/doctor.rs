@@ -1,6 +1,7 @@
-//! The `doctor` subcommand: checks the setup the status line depends on and
-//! prints one line per check. It runs outside the refresh path, so it may run
-//! `gh`, but it never runs the configured status-line command.
+//! The `doctor` subcommand: checks the setup that the status line depends on.
+//!
+//! It prints one line per check. It runs outside the refresh path, so it may
+//! run `gh`, but it never runs the configured status-line command.
 
 use crate::cli::Cli;
 use crate::config::{self, Config, ConfigLoadError};
@@ -37,6 +38,7 @@ impl fmt::Display for Status {
 }
 
 /// The result of one check.
+#[derive(Debug)]
 struct Check {
     status: Status,
     message: String,
@@ -64,6 +66,7 @@ impl Check {
 }
 
 /// What the status-line command is resolved against.
+#[derive(Debug)]
 struct Environment<'a> {
     home: Option<&'a Path>,
     /// This binary, with symlinks resolved.
@@ -72,8 +75,9 @@ struct Environment<'a> {
     search_path: Option<&'a OsStr>,
 }
 
-/// Runs every check, prints one line for each, and returns the exit code: 1
-/// when any check found a problem, 0 otherwise.
+/// Runs every check, prints one line for each, and returns the exit code.
+///
+/// The code is 1 when any check found a problem, 0 otherwise.
 pub fn run(config: Option<&Path>) -> i32 {
     let home = dirs::home_dir();
     let exe = env::current_exe().and_then(fs::canonicalize).ok();
@@ -92,7 +96,7 @@ pub fn run(config: Option<&Path>) -> i32 {
         ("Database", check_database(db::default_db_path().as_deref())),
         (
             "gh",
-            check_gh(github::is_gh_available(), Command::new("gh")),
+            check_gh(github::is_gh_available().then(|| Command::new("gh"))),
         ),
     ];
 
@@ -134,8 +138,10 @@ fn check_config(config: Option<&Path>) -> Check {
     }
 }
 
-/// `text` with control characters replaced by spaces, so it cannot break the
-/// one line per check or send escape sequences to the terminal.
+/// `text` with control characters replaced by spaces.
+///
+/// So it cannot break the one line per check, or send escape sequences to the
+/// terminal.
 fn on_one_line(text: &str) -> String {
     text.replace(char::is_control, " ")
 }
@@ -182,9 +188,10 @@ fn check_refresh_interval(status_line: &Value) -> Check {
     }
 }
 
-/// Checks that `statusLine.command` runs this binary and renders the status
-/// line, without running it. Copilot CLI hands the command to a shell, so a
-/// command that only a shell can interpret gets a warning, not a problem.
+/// Checks, without running it, that `statusLine.command` renders the status line.
+///
+/// Copilot CLI hands the command to a shell, so a command that only a shell
+/// can interpret gets a warning, not a problem.
 fn check_command(status_line: &Value, environment: &Environment) -> Check {
     const RESOLVES: &str = "statusLine.command resolves to copilot-powerline";
     const UNCONFIRMED: &str =
@@ -234,9 +241,10 @@ fn check_command(status_line: &Value, environment: &Environment) -> Check {
     }
 }
 
-/// The words of a command that starts a program directly, or `None` when only
-/// a shell can tell what it runs: expansions, redirections, several commands,
-/// variable assignments or `exec`.
+/// The words of a command that starts a program directly.
+///
+/// `None` when only a shell can tell what it runs: expansions, redirections,
+/// several commands, variable assignments or `exec`.
 #[cfg(unix)]
 fn split_direct_invocation(command: &str) -> Option<Vec<String>> {
     if command.contains(['$', '`', '|', '&', ';', '<', '>', '(', ')', '\n']) {
@@ -255,8 +263,10 @@ fn split_direct_invocation(_command: &str) -> Option<Vec<String>> {
     None
 }
 
-/// The file that `program` starts, with symlinks resolved. `in_home` expands
-/// a leading `~/`, which a shell does only when it is not quoted.
+/// The file that `program` starts, with symlinks resolved.
+///
+/// `in_home` expands a leading `~/`, which a shell does only when it is not
+/// quoted.
 fn executable_path(program: &str, in_home: bool, environment: &Environment) -> Option<PathBuf> {
     let mut candidate = PathBuf::from(program);
     if in_home {
@@ -314,10 +324,12 @@ fn check_database(path: Option<&Path>) -> Check {
     }
 }
 
-fn check_gh(installed: bool, mut command: Command) -> Check {
-    if !installed {
+/// Checks that `gh`, the command that starts it when it is installed, is
+/// logged in.
+fn check_gh(gh: Option<Command>) -> Check {
+    let Some(mut command) = gh else {
         return Check::warning("not installed on PATH (needed by pr and cycle_cost)");
-    }
+    };
     // Read the authenticated user without printing an account name or
     // asking gh to refresh saved credentials.
     command
@@ -418,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_report_a_missing_or_invalid_file_and_an_empty_command() {
+    fn settings_report_a_missing_or_invalid_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         let check = check_settings_with_this_exe(&path);
@@ -427,10 +439,12 @@ mod tests {
         fs::write(&path, "{").unwrap();
         let check = check_settings_with_this_exe(&path);
         assert_check(&check, Status::Problem, "cannot parse ~/.copilot");
+    }
 
+    #[test]
+    fn settings_report_a_missing_or_blank_command() {
         for status_line in [json!({}), json!({"command": "  "})] {
-            let settings = write_settings(dir.path(), status_line);
-            let check = check_settings_with_this_exe(&settings);
+            let check = check_status_line(status_line);
             assert_check(&check, Status::Problem, "set statusLine.command to");
         }
     }
@@ -491,14 +505,15 @@ mod tests {
 
     #[test]
     fn gh_reports_availability_and_authentication() {
-        for (installed, exit_code, expected) in [
-            (false, "exit 1", Status::Warning),
-            (true, "exit 0", Status::Ok),
-            (true, "exit 1", Status::Problem),
+        assert_check(&check_gh(None), Status::Warning, "not installed");
+
+        for (script, status, text) in [
+            ("exit 0", Status::Ok, "authenticated"),
+            ("exit 1", Status::Problem, "could not verify authentication"),
         ] {
-            let mut command = Command::new("/bin/sh");
-            command.args(["-c", exit_code]);
-            assert_eq!(check_gh(installed, command).status, expected);
+            let mut gh = Command::new("/bin/sh");
+            gh.args(["-c", script]);
+            assert_check(&check_gh(Some(gh)), status, text);
         }
     }
 
