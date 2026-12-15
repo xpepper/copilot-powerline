@@ -2,7 +2,7 @@
 //! `--fetch-cycle-usage`, `--fetch-branch-size`): a check that the program a
 //! worker runs is installed, a throttled claim so only one worker runs per
 //! cache file, starting the worker detached, and a deadline on the external
-//! command it runs.
+//! command it runs. `doctor` uses the deadline too, in the foreground.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
