@@ -165,6 +165,10 @@ _Avoid_: Glyphs, symbols
 
 ## Pull request
 
+**Pull Request State**:
+Whether a pull request is open, merged, or closed without being merged. Only an open pull request has a **Review State**; a draft that was closed is closed.
+_Avoid_: PR status, merge status
+
 **Review State**:
 The verdict a pull request's reviews add up to: draft, approved or changes requested. A pull request with no deciding review has none.
 _Avoid_: Review status, PR status
