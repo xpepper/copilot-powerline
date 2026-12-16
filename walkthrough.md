@@ -213,7 +213,7 @@ spend_<hash>.json
 
 `📈` marks the Spend Spike, `↓` shows the Cache Trend, and `miss 90k` is the remembered Cache Miss (kept for `miss_visible_seconds`, 5 minutes by default, because the cumulative Cache Hit Rate would otherwise hide it).
 
-To stop state files from growing without bound, the last line of `main` calls `state::prune_if_due`. In the common case it runs a single `stat` on the `last_prune` marker file; once a day (`PRUNE_INTERVAL`) it scans the state directory and deletes known `<kind>_<16 hex>` files untouched for 30 days (`MAX_AGE`). A test in [`src/main.rs`](src/main.rs) (`test_every_state_file_kind_is_prunable`) checks that every per-Session and per-branch file matches `PRUNABLE_KINDS` while global files (`mode` and `cycle_usage`) stay untouched.
+To stop state files from growing without bound, the last line of `main` calls `state::prune_if_due`. In the common case it runs a single `stat` on the `last_prune` marker file; once a day (`PRUNE_INTERVAL`) it scans the state directory and deletes known `<kind>_<16 hex>` files untouched for 30 days (`MAX_AGE`). A test in [`src/main.rs`](src/main.rs) (`test_every_state_file_kind_is_prunable`) checks that every per-Session and per-branch file matches `PRUNABLE_KINDS` while global files (`mode` and `cycle_usage.json`) stay untouched.
 
 ## 8. Month Spend: read-only SQLite
 
@@ -265,7 +265,7 @@ The Event Log grows for the life of a Session and can reach many megabytes, so r
 Four Segments share that single `Summary`:
 
 - **`tool_overhead`**: reads `summary.usage.tool_tokens` to show **Tool Overhead** (the tokens that full tool definitions add to every Step).
-- **`flash`**: `flash::current` and `cause_of` in [`src/flash.rs`](src/flash.rs) pick the recent Step with the highest spend among those with at least `min_tokens` uncached tokens (or else a compaction) and rank likely causes by certainty: model switch (`Cause::ModelSwitch`), expired Prompt Cache (`Cause::Idle`), or changed tool set (`Cause::ToolsChanged`).
+- **`flash`**: `flash::current`, `miss_of`, and `cause_of` in [`src/flash.rs`](src/flash.rs) pick the recent Step with the highest spend among those with at least `min_tokens` uncached tokens (or else a compaction) and rank likely causes by certainty: a preceding compaction (`Cause::Compaction`), a model switch (`Cause::ModelSwitch`), a **Cold Cache** (`Cause::Idle`), or a changed tool set (`Cause::ToolsChanged`).
 - **`cache_expiry`**: `render_cache_expiry_segment` in [`src/segments/cache_expiry.rs`](src/segments/cache_expiry.rs) renders the **Long-Break Reminder** once the `cacheExpiresAt` timestamp from the latest main-agent Step is in the past and the **Context Window** holds at least `min_tokens` (50k by default). Using Copilot's `cacheExpiresAt` avoids guessing from a fixed TTL across models.
 - **`fusion`**: [`src/segments/fusion.rs`](src/segments/fusion.rs) renders the active **Fusion Routing** pattern and **Fusion Phases** when the Session runs `auto`, `hydrafusion`, or `hydrafusion-max`.
 
@@ -381,7 +381,7 @@ After gathering data (and writing the optional payload log from section 12), `ma
 
 Money formatting is shared across Session Spend, Month Spend, and Cycle Spend in [`src/segments/spend_format.rs`](src/segments/spend_format.rs) and [`src/segments/spend_total.rs`](src/segments/spend_total.rs). Copilot bills in `total_nano_aiu`, where `1e9` equals 1 **AI Credit** (USD 0.01 at list price). `usd_to_text` prints a non-zero amount that would round to `$0.00` as `<$0.01`, and `exceeds` evaluates `alert_above_usd` at the displayed precision so a **Spend Alert** never contradicts the figure on screen.
 
-Labels come from [`src/icons.rs`](src/icons.rs) (`plain`, `nerd`, and `emoji`, overridable per Segment with `prefix`). Colours come from `Palette::for_theme` in [`src/theme.rs`](src/theme.rs), where each Theme is a struct of static ANSI escape strings. The `plain` palette holds empty strings, which keeps the demos readable. The default `colorblind` Theme replaces green and red with blue and orange, and uses bright cyan instead of purple for merged pull requests so they stay distinct from blue approved pull requests.
+Labels come from [`src/icons.rs`](src/icons.rs) (`plain`, `nerd`, and `emoji`, overridable with `prefix` on labelled Segments). Colours come from `Palette::for_theme` in [`src/theme.rs`](src/theme.rs), where each Theme is a struct of static ANSI escape strings. The `plain` palette uses empty strings for every colour escape (keeping only a plain `sep`), which keeps the demos readable. The default `colorblind` Theme replaces green and red with blue and orange, and uses bright cyan instead of purple for merged pull requests so they stay distinct from blue approved pull requests.
 
 Finally, `render_segments` in [`src/renderer.rs`](src/renderer.rs) frames and joins the rendered Segments according to the **Style** (`minimal`, `plain`, `powerline`, or `capsule`). Here is the same payload in all four Styles with emoji labels and the `github` Theme, rewriting ESC bytes as `\e` so the ANSI codes stay visible:
 
@@ -430,7 +430,7 @@ The core analysis lives in [`src/cache_report/steps.rs`](src/cache_report/steps.
 
 `prefix_loss_cost_usd` prices the lost prefix at the rate that paid for it (1-hour cache write, 5-minute cache write, or plain input) minus the cache-read rate.
 
-Two shared modules under `src/cache_report/` (`figures.rs` and `columns.rs`) sum and align columns, while five independent section modules (`by_model.rs`, `by_session.rs`, `by_step_gap.rs` for Prefix Loss rate by **Step Gap** per **Model Family**, `one_hour_writes.rs`, and `by_step.rs` for the `--session` drill-down) render the tables without importing from one another.
+Two other shared modules under `src/cache_report/` (`figures.rs` and `columns.rs`) sum and align columns, while five independent section modules (`by_model.rs`, `by_session.rs`, `by_step_gap.rs` for Prefix Loss rate by **Step Gap** per **Model Family**, `one_hour_writes.rs`, and `by_step.rs` for the `--session` drill-down) render the tables without importing from one another.
 
 A demo on an invented database with two Sessions: in `a1b2c3`, Step 3 arrives 38 minutes after Step 2, long after Claude's 5-minute Prompt Cache expired, so it rewrites 55k tokens instead of reading them:
 
