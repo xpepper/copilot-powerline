@@ -103,6 +103,9 @@ jobs:
       - name: Test local check script
         run: bash tests/test-check.sh
 
+      - name: Test tangle check script
+        run: bash tests/test-check-tangles.sh
+
   # The release workflow publishes to crates.io, and a crates.io version
   # cannot be re-uploaded, so catch packaging problems before tagging.
   package:
@@ -138,6 +141,52 @@ jobs:
 
       - name: Build release binary
         run: cargo build --release --verbose
+
+  tangles:
+    name: Tangles
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TANGLEGUARD_VERSION: 0.34.0
+      TANGLEGUARD_SHA256: 12c7cd88bd0852f99b7dcb8eb413073146b53eb896c7ad1c01c61c6d7d38cae0
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Cache TangleGuard CLI
+        id: cache-tangleguard
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/tangleguard
+          key: tangleguard-${{ runner.os }}-${{ runner.arch }}-${{ env.TANGLEGUARD_VERSION }}-${{ env.TANGLEGUARD_SHA256 }}
+
+      - name: Install TangleGuard CLI
+        if: steps.cache-tangleguard.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          target="x86_64-unknown-linux-gnu"
+          archive="tangleguard-cli_${TANGLEGUARD_VERSION}_${target}.tar.gz"
+          url="https://tangleguard-cli-builds.s3.eu-central-1.amazonaws.com/v${TANGLEGUARD_VERSION}/${archive}"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL "$url" -o "$tmp/$archive"
+          echo "${TANGLEGUARD_SHA256}  ${tmp}/${archive}" | sha256sum -c -
+          tar -xzf "$tmp/$archive" -C "$tmp"
+          mkdir -p "$HOME/.cache/tangleguard"
+          install -m 755 "$tmp/tangleguard" "$HOME/.cache/tangleguard/tangleguard"
+
+      # The same script developers run locally, so both agree.
+      - name: Check for circular dependencies
+        run: |
+          report="$RUNNER_TEMP/tangleguard-report.md"
+          status=0
+          TANGLEGUARD="$HOME/.cache/tangleguard/tangleguard" scripts/check-tangles > "$report" || status=$?
+          cat "$report"
+          if [ "$status" -ne 0 ] && [ -s "$report" ]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
 
   # Flags changed code that tests run but don't check. Advisory: it is not a
   # required check, so surviving mutants show up in review without blocking.
@@ -195,7 +244,7 @@ jobs:
   ci-ok:
     name: CI ok
     if: always()
-    needs: [changes, fmt, clippy, shellcheck, package, test]
+    needs: [changes, fmt, clippy, shellcheck, package, test, tangles]
     runs-on: ubuntu-latest
     steps:
       - name: Check job results
