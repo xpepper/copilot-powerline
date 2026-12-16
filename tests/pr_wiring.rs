@@ -53,15 +53,27 @@ fn test_a_failed_thread_query_still_shows_the_review_state() {
 }
 
 #[test]
-fn test_a_merged_pr_skips_the_thread_query() {
-    let sandbox = Sandbox::new();
-    sandbox.write_config(REVIEWS_ON);
-    let gh = fake_gh(&sandbox, &pr_view("MERGED", "APPROVED"), Some(THREADS));
+fn test_a_merged_or_closed_pr_shows_its_state_and_skips_the_thread_query() {
+    for (state, expected) in [("MERGED", "PR #50 · merged"), ("CLOSED", "PR #50 · closed")] {
+        let sandbox = Sandbox::new();
+        sandbox.write_config(REVIEWS_ON);
+        let gh = fake_gh(&sandbox, &pr_view(state, "APPROVED"), Some(THREADS));
+
+        let line = shown_after_fetch(&sandbox, &gh);
+
+        assert_eq!(line, expected);
+        assert_eq!(gh.calls().len(), 1, "{:?}", gh.calls());
+    }
+}
+
+#[test]
+fn test_a_merge_replaces_the_cached_review_state_and_threads() {
+    let (sandbox, gh, _) = cached_open_pr_ready_to_refetch();
+    gh.set_pr_view(&pr_view("MERGED", "CHANGES_REQUESTED"));
 
     let line = shown_after_fetch(&sandbox, &gh);
 
-    assert_eq!(line, "PR #50");
-    assert_eq!(gh.calls().len(), 1, "{:?}", gh.calls());
+    assert_eq!(line, "PR #50 · merged");
 }
 
 #[test]

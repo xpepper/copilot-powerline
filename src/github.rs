@@ -14,10 +14,22 @@ pub enum ReviewState {
     ChangesRequested,
 }
 
+/// Whether a pull request is still open (see `GLOSSARY.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PullRequestState {
+    Open,
+    Merged,
+    Closed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestInfo {
     pub number: u64,
     pub url: String,
+    /// None when unknown: an older `gh` does not report it, and cache files
+    /// written before it was stored do not have it.
+    #[serde(default)]
+    pub state: Option<PullRequestState>,
     /// Optional so cache files written before review support still parse.
     #[serde(default)]
     pub review_state: Option<ReviewState>,
@@ -76,30 +88,30 @@ struct GhReview {
     state: Option<String>,
 }
 
-/// What the worker learns from one `gh pr view` call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PrView {
-    pub pr: PullRequestInfo,
-    pub open: bool,
-}
-
 /// Parses the stdout of `gh pr view --json number,url,state,isDraft,
 /// reviewDecision,latestReviews`.
-pub fn parse_pr_view(stdout: &[u8]) -> Option<PrView> {
+pub fn parse_pr_view(stdout: &[u8]) -> Option<PullRequestInfo> {
     let payload: GhPrViewPayload = serde_json::from_slice(stdout).ok()?;
-    // Without a `state` (an older `gh`), the PR counts as not open: review
-    // info is hidden rather than shown for a PR that may be merged.
-    let open = payload.state.as_deref() == Some("OPEN");
-    let review_state = if open { review_state(&payload) } else { None };
+    let state = match payload.state.as_deref() {
+        Some("OPEN") => Some(PullRequestState::Open),
+        Some("MERGED") => Some(PullRequestState::Merged),
+        Some("CLOSED") => Some(PullRequestState::Closed),
+        _ => None,
+    };
+    // With an unknown state, review info is hidden rather than shown for a
+    // PR that may be merged.
+    let review_state = if state == Some(PullRequestState::Open) {
+        review_state(&payload)
+    } else {
+        None
+    };
 
-    Some(PrView {
-        open,
-        pr: PullRequestInfo {
-            number: payload.number,
-            url: payload.url,
-            review_state,
-            unresolved_threads: None,
-        },
+    Some(PullRequestInfo {
+        number: payload.number,
+        url: payload.url,
+        state,
+        review_state,
+        unresolved_threads: None,
     })
 }
 
@@ -232,23 +244,23 @@ pub fn fetch_and_write_pr_cache(repo_dir: &Path, cache_path: &Path, show_unresol
         deadline.remaining(),
     );
 
-    let view = output
+    let pr = output
         .filter(|out| out.status.success())
         .and_then(|out| parse_pr_view(&out.stdout));
 
-    let entry = match view {
-        Some(mut view) => {
-            if view.open && show_unresolved {
-                view.pr.unresolved_threads =
-                    fetch_unresolved_threads(repo_dir, &view.pr.url, deadline.remaining()).or_else(
+    let entry = match pr {
+        Some(mut pr) => {
+            if pr.state == Some(PullRequestState::Open) && show_unresolved {
+                pr.unresolved_threads =
+                    fetch_unresolved_threads(repo_dir, &pr.url, deadline.remaining()).or_else(
                         || {
                             let previous: Option<PrCacheEntry> =
                                 crate::worker::read_cache(cache_path);
-                            known_threads(previous.as_ref(), &view.pr.url)
+                            known_threads(previous.as_ref(), &pr.url)
                         },
                     );
             }
-            entry_from(Some(view.pr), None, current_timestamp())
+            entry_from(Some(pr), None, current_timestamp())
         }
         None => {
             let previous: Option<PrCacheEntry> = crate::worker::read_cache(cache_path);
@@ -341,6 +353,7 @@ mod tests {
             pr: Some(PullRequestInfo {
                 number: 50,
                 url: "https://github.com/org/repo/pull/50".to_string(),
+                state: Some(PullRequestState::Merged),
                 review_state: None,
                 unresolved_threads: None,
             }),
@@ -361,89 +374,115 @@ mod tests {
 
     #[test]
     fn test_changes_requested_review_beats_an_approval() {
-        let view = pr_view(&format!(
+        let pr = pr_view(&format!(
             r#""isDraft":false,"reviewDecision":"","latestReviews":[{},{}]"#,
             review("APPROVED"),
             review("CHANGES_REQUESTED")
         ))
         .unwrap();
 
-        assert_eq!(view.pr.number, 50);
-        assert_eq!(view.pr.url, "https://github.com/org/repo/pull/50");
-        assert_eq!(view.pr.review_state, Some(ReviewState::ChangesRequested));
-        assert!(view.open);
+        assert_eq!(pr.number, 50);
+        assert_eq!(pr.url, "https://github.com/org/repo/pull/50");
+        assert_eq!(pr.review_state, Some(ReviewState::ChangesRequested));
+        assert_eq!(pr.state, Some(PullRequestState::Open));
     }
 
     #[test]
     fn test_a_draft_shows_as_draft_whatever_its_reviews_say() {
-        let view = pr_view(&format!(
+        let pr = pr_view(&format!(
             r#""isDraft":true,"reviewDecision":"CHANGES_REQUESTED","latestReviews":[{}]"#,
             review("CHANGES_REQUESTED")
         ))
         .unwrap();
 
-        assert_eq!(view.pr.review_state, Some(ReviewState::Draft));
+        assert_eq!(pr.review_state, Some(ReviewState::Draft));
     }
 
     #[test]
     fn test_the_review_decision_wins_over_the_latest_reviews() {
-        let view = pr_view(&format!(
+        let pr = pr_view(&format!(
             r#""isDraft":false,"reviewDecision":"APPROVED","latestReviews":[{}]"#,
             review("CHANGES_REQUESTED")
         ))
         .unwrap();
 
-        assert_eq!(view.pr.review_state, Some(ReviewState::Approved));
+        assert_eq!(pr.review_state, Some(ReviewState::Approved));
     }
 
     #[test]
     fn test_a_changes_requested_decision_wins_over_an_approval() {
-        let view = pr_view(&format!(
+        let pr = pr_view(&format!(
             r#""isDraft":false,"reviewDecision":"CHANGES_REQUESTED","latestReviews":[{}]"#,
             review("APPROVED")
         ))
         .unwrap();
 
-        assert_eq!(view.pr.review_state, Some(ReviewState::ChangesRequested));
+        assert_eq!(pr.review_state, Some(ReviewState::ChangesRequested));
     }
 
     #[test]
     fn test_a_required_review_not_yet_given_sets_no_state() {
-        let view = pr_view(&format!(
+        let pr = pr_view(&format!(
             r#""isDraft":false,"reviewDecision":"REVIEW_REQUIRED","latestReviews":[{}]"#,
             review("APPROVED")
         ))
         .unwrap();
 
-        assert_eq!(view.pr.review_state, None);
+        assert_eq!(pr.review_state, None);
     }
 
     #[test]
-    fn test_a_merged_pr_has_no_review_state() {
-        let json = format!(
-            r#"{{"number":50,"url":"https://github.com/org/repo/pull/50","state":"MERGED","isDraft":false,"reviewDecision":"","latestReviews":[{}]}}"#,
-            review("APPROVED")
-        );
-        let view = parse_pr_view(json.as_bytes()).unwrap();
+    fn test_a_merged_or_closed_pr_has_no_review_state() {
+        let cases = [
+            ("MERGED", false, PullRequestState::Merged),
+            ("CLOSED", false, PullRequestState::Closed),
+            // A closed draft is closed, not a draft.
+            ("CLOSED", true, PullRequestState::Closed),
+        ];
 
-        assert!(!view.open);
-        assert_eq!(view.pr.review_state, None);
+        for (state, is_draft, expected) in cases {
+            let pr = pr_view_in_state(
+                state,
+                &format!(
+                    r#""isDraft":{is_draft},"reviewDecision":"APPROVED","latestReviews":[{}]"#,
+                    review("APPROVED")
+                ),
+            )
+            .unwrap();
+
+            assert_eq!(pr.state, Some(expected), "{state}");
+            assert_eq!(pr.review_state, None, "{state}");
+        }
+    }
+
+    #[test]
+    fn test_a_missing_or_unexpected_state_is_unknown_and_hides_the_review_state() {
+        let without_state = parse_pr_view(
+            br#"{"number":50,"url":"https://github.com/org/repo/pull/50","reviewDecision":"APPROVED"}"#,
+        );
+        let unexpected = pr_view_in_state("LOCKED", r#""reviewDecision":"APPROVED""#);
+
+        for pr in [without_state, unexpected] {
+            let pr = pr.unwrap();
+            assert_eq!(pr.state, None);
+            assert_eq!(pr.review_state, None);
+        }
     }
 
     #[test]
     fn test_comments_and_dismissed_reviews_set_no_state() {
-        let view = pr_view(&format!(
+        let pr = pr_view(&format!(
             r#""isDraft":false,"reviewDecision":"","latestReviews":[{},{}]"#,
             review("COMMENTED"),
             review("DISMISSED")
         ))
         .unwrap();
 
-        assert_eq!(view.pr.review_state, None);
+        assert_eq!(pr.review_state, None);
     }
 
     #[test]
-    fn test_a_cache_entry_from_before_review_support_still_parses() {
+    fn test_a_cache_entry_with_only_number_and_url_still_parses() {
         let temp_file = std::env::temp_dir().join(format!(
             "test_cache_old_{}_{}.json",
             std::process::id(),
@@ -458,7 +497,9 @@ mod tests {
         let loaded = read_cache::<PrCacheEntry>(&temp_file).unwrap();
         let _ = fs::remove_file(&temp_file);
 
-        assert_eq!(loaded.pr.unwrap().review_state, None);
+        let pr = loaded.pr.unwrap();
+        assert_eq!(pr.state, None);
+        assert_eq!(pr.review_state, None);
     }
 
     #[test]
@@ -618,9 +659,13 @@ mod tests {
         loaded
     }
 
-    fn pr_view(fields: &str) -> Option<PrView> {
+    fn pr_view(fields: &str) -> Option<PullRequestInfo> {
+        pr_view_in_state("OPEN", fields)
+    }
+
+    fn pr_view_in_state(state: &str, fields: &str) -> Option<PullRequestInfo> {
         let json = format!(
-            r#"{{"number":50,"url":"https://github.com/org/repo/pull/50","state":"OPEN",{fields}}}"#
+            r#"{{"number":50,"url":"https://github.com/org/repo/pull/50","state":"{state}",{fields}}}"#
         );
         parse_pr_view(json.as_bytes())
     }
@@ -644,6 +689,7 @@ mod tests {
         PullRequestInfo {
             number,
             url: format!("https://github.com/org/repo/pull/{number}"),
+            state: Some(PullRequestState::Open),
             review_state: Some(ReviewState::ChangesRequested),
             unresolved_threads,
         }

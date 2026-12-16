@@ -12,6 +12,8 @@ pub struct Palette {
     pub pr_approved: &'static str,
     pub pr_changes_requested: &'static str,
     pub pr_draft: &'static str,
+    pub pr_merged: &'static str,
+    pub pr_closed: &'static str,
     pub trend_up: &'static str,
     pub trend_down: &'static str,
     pub lines_added: &'static str,
@@ -34,6 +36,8 @@ impl Palette {
                 pr_approved: "\x1b[92m", // Bright green
                 pr_changes_requested: "\x1b[1;31m", // Bold red
                 pr_draft: "\x1b[90m", // Grey
+                pr_merged: "\x1b[38;5;141m", // Light purple
+                pr_closed: "\x1b[90m", // Grey
                 trend_up: "\x1b[92m",   // Bright green
                 trend_down: "\x1b[91m", // Bright red
                 lines_added: "\x1b[92m",   // Bright green
@@ -52,6 +56,8 @@ impl Palette {
                 pr_approved: "\x1b[92m", // Bright green
                 pr_changes_requested: "\x1b[1;31m", // Bold red
                 pr_draft: "\x1b[90m", // Grey
+                pr_merged: "\x1b[38;5;141m", // Light purple
+                pr_closed: "\x1b[90m", // Grey
                 trend_up: "\x1b[92m",
                 trend_down: "\x1b[91m",
                 lines_added: "\x1b[92m",
@@ -70,6 +76,8 @@ impl Palette {
                 pr_approved: "\x1b[92m", // Bright green
                 pr_changes_requested: "\x1b[1;31m", // Bold red
                 pr_draft: "\x1b[90m", // Grey
+                pr_merged: "\x1b[38;5;141m", // Light purple
+                pr_closed: "\x1b[90m", // Grey
                 trend_up: "\x1b[92m",
                 trend_down: "\x1b[91m",
                 lines_added: "\x1b[92m",
@@ -88,6 +96,8 @@ impl Palette {
                 pr_approved: "",
                 pr_changes_requested: "",
                 pr_draft: "",
+                pr_merged: "",
+                pr_closed: "",
                 trend_up: "",
                 trend_down: "",
                 lines_added: "",
@@ -107,6 +117,9 @@ impl Palette {
                 pr_approved: "\x1b[94m", // Bright blue
                 pr_changes_requested: "\x1b[38;5;208m", // Orange
                 pr_draft: "\x1b[90m", // Grey
+                // Cyan, as purple is hard to tell from the blue of `pr_approved`.
+                pr_merged: "\x1b[96m", // Bright cyan
+                pr_closed: "\x1b[90m", // Grey
                 // Blue/orange instead of green/red, distinguishable with
                 // red-green color blindness; the arrow carries the meaning too.
                 trend_up: "\x1b[94m",          // Bright blue
@@ -161,5 +174,22 @@ mod tests {
         assert_eq!(plain.pr_approved, "");
         assert_eq!(plain.pr_changes_requested, "");
         assert_eq!(plain.pr_draft, "");
+    }
+
+    #[test]
+    fn test_merged_is_purple_but_cyan_for_colorblind_and_closed_is_grey() {
+        for theme in ["github", "nord", "tokyo-night"] {
+            let palette = Palette::for_theme(theme);
+            assert_eq!(palette.pr_merged, "\x1b[38;5;141m", "{theme}");
+            assert_eq!(palette.pr_closed, "\x1b[90m", "{theme}");
+        }
+
+        let cb = Palette::for_theme("colorblind");
+        assert_eq!(cb.pr_merged, "\x1b[96m");
+        assert_eq!(cb.pr_closed, "\x1b[90m");
+
+        let plain = Palette::for_theme("plain");
+        assert_eq!(plain.pr_merged, "");
+        assert_eq!(plain.pr_closed, "");
     }
 }
