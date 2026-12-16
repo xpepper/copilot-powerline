@@ -19,4 +19,15 @@ exclude_re = [
     # Equivalent: the read-only and URI open flags share no bits, so `|` and
     # `^` give the same flags.
     'src/db\.rs:.*replace \| with \^ in open_read_only',
+    # Equivalent: `Path::parent` never returns the path itself. At a root it
+    # returns `None`, which ends the walk on the `break` arm.
+    'src/git\.rs:.*replace match guard p != current with true in find_git_dir',
+    # Equivalent in practice: the override is removed right after it was read,
+    # so `NotFound` needs a concurrent `--toggle` to delete it in between.
+    'src/mode\.rs:.*replace match guard e\.kind\(\) != std::io::ErrorKind::NotFound with true in toggle',
+    # Equivalent: a step that spends no more than before is no spike on
+    # either path. It costs less than a positive `min_usd`, and without that
+    # floor its rate is zero or below, never above the session's. The line
+    # number keeps this from the token and `min_usd` edges, which are tested.
+    'src/spend\.rs:51:17: replace < with (<=|==) in assess',
 ]

@@ -138,18 +138,31 @@ fn test_throttle_holds_for_full_window_even_with_zero_ttl() {
 
     let line = refresh(&sandbox, &gh);
 
-    let after = fs::metadata(&lock).unwrap();
+    assert_lock_untouched(&sandbox, before);
     assert_eq!(line, "PR #50 · changes requested · 3 unresolved");
-    assert_eq!(after.ino(), before.ino(), "lock file was replaced");
-    assert_eq!(
-        after.modified().unwrap(),
-        before.modified().unwrap(),
-        "lock mtime changed"
-    );
     assert_eq!(
         gh.calls().len(),
         calls_before,
         "throttled refresh should not run gh again"
+    );
+}
+
+#[test]
+fn test_a_fresh_cache_is_not_fetched_again_once_the_throttle_lapses() {
+    let (sandbox, gh) = cached_open_pr(REVIEWS_ON);
+    sandbox.expire_worker_locks("pr_");
+    let lock = cache_json_path(&sandbox).with_extension("lock");
+    let before = fs::metadata(&lock).unwrap();
+    let calls_before = gh.calls().len();
+
+    let line = refresh(&sandbox, &gh);
+
+    assert_lock_untouched(&sandbox, before);
+    assert_eq!(line, "PR #50 · changes requested · 3 unresolved");
+    assert_eq!(
+        gh.calls().len(),
+        calls_before,
+        "a fresh cache was fetched again"
     );
 }
 
@@ -306,17 +319,30 @@ fn cache_json_path(sandbox: &Sandbox) -> PathBuf {
         .expect("PR cache JSON should exist")
 }
 
+/// Asserts that the claim lock is still the same file with the same
+/// modification time as when `before` was read: no refresh took the claim.
+fn assert_lock_untouched(sandbox: &Sandbox, before: fs::Metadata) {
+    let lock = cache_json_path(sandbox).with_extension("lock");
+    let after = fs::metadata(&lock).unwrap();
+    assert_eq!(after.ino(), before.ino(), "lock file was replaced");
+    assert_eq!(
+        after.modified().unwrap(),
+        before.modified().unwrap(),
+        "lock mtime changed"
+    );
+}
+
 fn cached_timestamp(sandbox: &Sandbox) -> u64 {
     let raw = fs::read_to_string(cache_json_path(sandbox)).unwrap();
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     value["timestamp"].as_u64().unwrap()
 }
 
-/// Caches an open PR with review state and Unresolved Threads under a 0 s TTL
-/// and waits for the first background fetch to finish.
-fn cached_open_pr_with_zero_ttl() -> (Sandbox, FakeGh) {
+/// Caches an open PR with review state and Unresolved Threads under the TTL
+/// of `config` and waits for the first background fetch to finish.
+fn cached_open_pr(config: &str) -> (Sandbox, FakeGh) {
     let sandbox = Sandbox::new();
-    sandbox.write_config(&format!("{REVIEWS_ON}cache_ttl_seconds = 0\n"));
+    sandbox.write_config(config);
     let gh = fake_gh(
         &sandbox,
         &pr_view("OPEN", "CHANGES_REQUESTED"),
@@ -325,6 +351,11 @@ fn cached_open_pr_with_zero_ttl() -> (Sandbox, FakeGh) {
     refresh(&sandbox, &gh);
     sandbox.wait_for_worker("pr_", 1);
     (sandbox, gh)
+}
+
+/// The same with a 0 s TTL.
+fn cached_open_pr_with_zero_ttl() -> (Sandbox, FakeGh) {
+    cached_open_pr(&format!("{REVIEWS_ON}cache_ttl_seconds = 0\n"))
 }
 
 /// Caches an open PR with review state and Unresolved Threads under a 0 s TTL,
