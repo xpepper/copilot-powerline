@@ -197,6 +197,28 @@ mod tests {
     }
 
     #[test]
+    fn test_render_pr_hyperlinks_www_github_urls() {
+        let cfg = PrConfig::default();
+        let p = Palette::for_theme("colorblind");
+
+        for url in [
+            "https://www.github.com",
+            "https://www.github.com/xpepper/copilot-powerline/pull/50",
+        ] {
+            let pr = PullRequestInfo {
+                url: url.to_string(),
+                ..reviewed_pr(None, None)
+            };
+            let rendered = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
+
+            assert!(
+                rendered.contains(&format!("\x1b]8;;{url}\x1b\\")),
+                "{rendered:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_render_pr_rejects_malicious_url() {
         let cfg = PrConfig::default();
         let p = Palette::for_theme("colorblind");
