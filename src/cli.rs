@@ -63,12 +63,33 @@ pub struct Cli {
     pub show_unresolved: bool,
 }
 
+impl Cli {
+    /// Whether these arguments render the status line.
+    ///
+    /// They do not when they name a subcommand, `--init`, `--toggle` or a
+    /// background worker.
+    pub fn renders_status_line(&self) -> bool {
+        self.command.is_none()
+            && !self.init
+            && !self.toggle
+            && self.fetch_pr_cache.is_none()
+            && self.fetch_cycle_usage.is_none()
+            && self.fetch_branch_size.is_none()
+    }
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Print the Cache Cost Report: spend by model and by Session, what the
     /// Prompt Cache saved against the No-Cache Price, the Prefix Loss Cost,
     /// and the Prefix Loss rate by Step Gap
     Report(ReportArgs),
+    /// Check the status-line setup
+    Doctor {
+        /// Path to TOML configuration file
+        #[arg(short, long, value_name = "FILE")]
+        config: Option<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug)]

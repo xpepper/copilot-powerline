@@ -8,7 +8,7 @@ pub fn default_db_path() -> Option<PathBuf> {
 
 /// Opens Copilot's database read-only, waiting at most 500 ms for a lock
 /// that Copilot holds while it writes.
-fn open_read_only(db_path: &Path) -> rusqlite::Result<Connection> {
+pub fn open_read_only(db_path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,

@@ -1,5 +1,23 @@
 use serde::{Deserialize, Serialize};
+use std::io;
 use std::path::{Path, PathBuf};
+
+/// Why a config file could not be loaded.
+#[derive(Debug)]
+pub enum ConfigLoadError {
+    Read(io::Error),
+    /// The file is not valid TOML, or a value has the wrong type.
+    Parse {
+        error: toml::de::Error,
+        /// Where the error starts, counted from 1, when the parser reports it.
+        line: Option<usize>,
+    },
+}
+
+/// Copilot CLI's own settings file, `~/.copilot/settings.json`.
+pub fn copilot_settings_path() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".copilot").join("settings.json"))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -730,9 +748,20 @@ impl Config {
 
     pub fn load_from_file_or_default(path: Option<&Path>) -> Self {
         Self::resolve_path(path)
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|content| Self::from_toml(&content).ok())
+            .and_then(|p| Self::load_from_file(&p).ok())
             .unwrap_or_default()
+    }
+
+    /// Loads the config at `path`, or says why it cannot be used.
+    pub fn load_from_file(path: &Path) -> Result<Self, ConfigLoadError> {
+        let content = std::fs::read_to_string(path).map_err(ConfigLoadError::Read)?;
+        Self::from_toml(&content).map_err(|error| ConfigLoadError::Parse {
+            line: error.span().map(|span| {
+                let before = content.bytes().take(span.start);
+                before.filter(|byte| *byte == b'\n').count() + 1
+            }),
+            error,
+        })
     }
 }
 
