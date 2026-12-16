@@ -91,7 +91,7 @@ pub fn fetch_and_write_branch_size(
 ) {
     let size = measure(repo_dir, default_branch);
     let entry = CacheEntry {
-        timestamp: crate::github::current_timestamp(),
+        timestamp: crate::utc::now(),
         size,
     };
     crate::worker::write_cache(cache_path, &entry);

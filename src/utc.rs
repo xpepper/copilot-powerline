@@ -1,4 +1,14 @@
-//! UTC calendar dates as Copilot and GitHub write them, without a date crate.
+//! UTC clock and calendar dates as Copilot and GitHub write them, without a date crate.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Current UTC time, in Unix seconds.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 fn days_in_month(year: i64, month: i64) -> i64 {
     match month {
@@ -94,6 +104,11 @@ fn is_digits(part: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_now_returns_current_unix_seconds() {
+        assert!(now() >= midnight("2026-01-01").unwrap());
+    }
 
     #[test]
     fn test_midnight_rejects_days_the_month_does_not_have() {

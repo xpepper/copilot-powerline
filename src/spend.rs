@@ -135,7 +135,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "copilot-powerline-spend-{}-{}.json",
             std::process::id(),
-            crate::github::current_timestamp()
+            crate::utc::now()
         ));
 
         assert!(!check_spike(&path, 50 * CENT, 100_000, RULE));
