@@ -86,6 +86,27 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn test_toggling_back_reports_an_override_it_cannot_remove() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mode");
+        toggle(&path, DisplayMode::Full).unwrap();
+        // Root can delete from a read-only directory, so the removal
+        // succeeds there.
+        if fs::metadata(&path).unwrap().uid() == 0 {
+            return;
+        }
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+
+        let result = toggle(&path, DisplayMode::Full);
+
+        let _ = fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755));
+        assert!(result.is_err());
+    }
+
     // Helpers.
 
     fn unique_path(label: &str) -> PathBuf {
