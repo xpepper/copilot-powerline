@@ -101,6 +101,33 @@ mod tests {
     }
 
     #[test]
+    fn test_cache_zero_rate_is_shown_when_zero_is_not_hidden() {
+        let cfg = CacheConfig {
+            auto_hide_zero: false,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            render_plain(&ContextWindow::default(), signals(None, None), &cfg),
+            "Cache: 0%"
+        );
+    }
+
+    #[test]
+    fn test_cache_rate_without_an_input_total_divides_by_reads_plus_writes() {
+        let ctx = ContextWindow {
+            total_cache_read_tokens: Some(60_000),
+            total_cache_write_tokens: Some(40_000),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            render_plain(&ctx, signals(None, None), &CacheConfig::default()),
+            "Cache: 60%"
+        );
+    }
+
+    #[test]
     fn test_cache_percentage_plain() {
         assert_eq!(
             render_plain(
