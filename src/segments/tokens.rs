@@ -90,46 +90,35 @@ mod tests {
 
     #[test]
     fn test_render_tokens_normal() {
-        let ctx = ContextWindow {
-            current_context_tokens: Some(0),
-            displayed_context_limit: Some(200_000),
-            current_context_used_percentage: Some(0.0),
-            ..Default::default()
-        };
-        let cfg = TokensConfig::default();
-        let p = Palette::for_theme("plain");
-
-        let rendered = render_tokens_segment(&ctx, &cfg, IconSet::Plain, &p).unwrap();
-        assert_eq!(rendered, "Tokens: 0/200k (0%)");
+        assert_eq!(render_with(IconSet::Plain, 0, 0.0), "Tokens: 0/200k (0%)");
     }
 
     #[test]
     fn test_render_tokens_emoji() {
-        let ctx = ContextWindow {
-            current_context_tokens: Some(0),
-            displayed_context_limit: Some(200_000),
-            current_context_used_percentage: Some(0.0),
-            ..Default::default()
-        };
-        let cfg = TokensConfig::default();
-        let p = Palette::for_theme("plain");
-
-        let rendered = render_tokens_segment(&ctx, &cfg, IconSet::Emoji, &p).unwrap();
-        assert_eq!(rendered, "🪙 0/200k (0%)");
+        assert_eq!(render_with(IconSet::Emoji, 0, 0.0), "🪙 0/200k (0%)");
     }
 
     #[test]
     fn test_render_tokens_alert() {
+        assert_eq!(
+            render_with(IconSet::Plain, 150_000, 75.0),
+            "Tokens: 🔥 150k/200k (75%)"
+        );
+    }
+
+    // Helpers.
+
+    /// The tokens segment for a context of `tokens` out of 200k at
+    /// `percentage`, with the default config in the plain theme.
+    fn render_with(icon_set: IconSet, tokens: u64, percentage: f64) -> String {
         let ctx = ContextWindow {
-            current_context_tokens: Some(150_000),
+            current_context_tokens: Some(tokens),
             displayed_context_limit: Some(200_000),
-            current_context_used_percentage: Some(75.0),
+            current_context_used_percentage: Some(percentage),
             ..Default::default()
         };
         let cfg = TokensConfig::default();
         let p = Palette::for_theme("plain");
-
-        let rendered = render_tokens_segment(&ctx, &cfg, IconSet::Plain, &p).unwrap();
-        assert_eq!(rendered, "Tokens: 🔥 150k/200k (75%)");
+        render_tokens_segment(&ctx, &cfg, icon_set, &p).unwrap()
     }
 }
