@@ -236,7 +236,7 @@ fn create_lock(lock_path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::github::current_timestamp;
+    use crate::utc;
 
     #[cfg(unix)]
     #[test]
@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn test_try_claim_spawn_only_one_winner_when_racing() {
         let cache_path = unique_cache_path("claim_race");
-        let now = current_timestamp();
+        let now = utc::now();
 
         let first = try_claim_spawn(&cache_path, now, 15);
         let second = try_claim_spawn(&cache_path, now, 15);
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn test_try_claim_spawn_allows_reclaim_after_throttle_window() {
         let cache_path = unique_cache_path("claim_reclaim");
-        let now = current_timestamp();
+        let now = utc::now();
 
         assert!(try_claim_spawn(&cache_path, now, 15));
         assert!(try_claim_spawn(&cache_path, now + 20, 15));
@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn test_a_claim_exactly_one_throttle_window_old_can_be_reclaimed() {
         let cache_path = unique_cache_path("claim_boundary");
-        assert!(try_claim_spawn(&cache_path, current_timestamp(), 15));
+        assert!(try_claim_spawn(&cache_path, utc::now(), 15));
         let claimed_at = fs::metadata(lock_file_path(&cache_path))
             .and_then(|m| m.modified())
             .unwrap()
@@ -398,7 +398,7 @@ mod tests {
         use std::sync::{Arc, Barrier};
         use std::time::Duration;
 
-        let now = current_timestamp();
+        let now = utc::now();
         for round in 0..50 {
             let cache_path = unique_cache_path(&format!("claim_stale_race_{round}"));
             let lock_path = lock_file_path(&cache_path);
@@ -434,7 +434,7 @@ mod tests {
         let cache_path = unique_cache_path("claim_stale_guard");
         let lock_path = lock_file_path(&cache_path);
         let guard_path = lock_path.with_extension("lock.reclaim");
-        let now = current_timestamp();
+        let now = utc::now();
         for path in [&lock_path, &guard_path] {
             File::create(path)
                 .unwrap()
@@ -455,7 +455,7 @@ mod tests {
     fn test_writing_the_cache_keeps_the_throttle_claim_in_place() {
         let cache_path = unique_cache_path("write_keeps_lock");
         let lock_path = lock_file_path(&cache_path);
-        let now = current_timestamp();
+        let now = utc::now();
         let entry = Entry {
             timestamp: now,
             value: 42,
@@ -479,7 +479,7 @@ mod tests {
         let cache_path = unique_cache_path("claim_no_touch");
         fs::write(&cache_path, b"cached").unwrap();
 
-        let now = current_timestamp();
+        let now = utc::now();
         assert!(try_claim_spawn(&cache_path, now, 15));
 
         let unchanged = fs::read(&cache_path).unwrap();
@@ -497,7 +497,7 @@ mod tests {
             "copilot_powerline_test_{}_{}_{}.json",
             label,
             std::process::id(),
-            current_timestamp()
+            utc::now()
         ))
     }
 

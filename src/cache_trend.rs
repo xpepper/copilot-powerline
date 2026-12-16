@@ -354,7 +354,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "copilot-powerline-cache-trend-{}-{}.json",
             std::process::id(),
-            crate::github::current_timestamp()
+            crate::utc::now()
         ));
 
         let trend = |input, read| check(&path, input, read, NOW, RULE).trend;

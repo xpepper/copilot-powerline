@@ -93,7 +93,7 @@ mod tests {
             "copilot-powerline-mode-{}-{}-{}",
             label,
             std::process::id(),
-            crate::github::current_timestamp()
+            crate::utc::now()
         ))
     }
 }
