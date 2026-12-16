@@ -57,7 +57,9 @@ For implementation steps when adding a segment, see the [segment guide](docs/add
 
 Always follow test-first development for behavioural changes. The crate has no library target: run unit tests with `cargo test --bin copilot-powerline <filter>` and one wiring file with `cargo test --test report_wiring`.
 
-Run the checks defined in [the CI workflow](.github/workflows/ci.yml), the source of truth for formatting, linting (including compiler warnings), tests, packaging, and release builds. Before committing a Rust change, run `scripts/check` (formatting, clippy with warnings as errors, and tests, the gates CI enforces). Then run `cargo build --release`, in place of CI's `--verbose` forms, so the build summary stays readable.
+Run the checks defined in [the CI workflow](.github/workflows/ci.yml), the source of truth for formatting, linting (including compiler warnings), tests, packaging, and release builds. Before committing a Rust change, run `scripts/check` (formatting, clippy with warnings as errors, tests, and `scripts/check-tangles` when `tangleguard` is installed, the gates CI enforces). Then run `cargo build --release`, in place of CI's `--verbose` forms, so the build summary stays readable.
+
+When adding a cross-module import or refactoring module boundaries, preflight it with `tangleguard check-import --from <src> --to <dst> --ci` (if `tangleguard` is installed). CI's required `Tangles` job runs `scripts/check-tangles` (`tangleguard validate --ci`) and rejects any circular module dependency.
 
 Also run these local smoke checks, which CI does not cover:
 
