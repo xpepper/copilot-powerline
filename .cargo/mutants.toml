@@ -30,4 +30,8 @@ exclude_re = [
     # floor its rate is zero or below, never above the session's. The line
     # number keeps this from the token and `min_usd` edges, which are tested.
     'src/spend\.rs:51:17: replace < with (<=|==) in assess',
+    # Equivalent: `v` is unsigned, so `v >= 0` always holds and the guard may
+    # as well be gone. A zero count then takes the `Some(v)` arm and formats
+    # as `0`, the same as the `_` arm returns.
+    'src/segments/tokens\.rs:10:(20|22): replace .* with (true|>=) in format_tokens',
 ]
