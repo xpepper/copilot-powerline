@@ -1,5 +1,6 @@
 //! The column formatting that the Cache Cost Report's sections share: how
-//! they print a Session's repository and summary, and cut text to a width.
+//! they print a Session's repository and summary, cut text to a width, and
+//! group digits by three.
 
 use crate::db::SessionRow;
 
@@ -49,5 +50,43 @@ pub fn cut(text: &str, width: usize) -> &str {
     match text.char_indices().nth(width) {
         Some((index, _)) => &text[..index],
         None => text,
+    }
+}
+
+/// The whole number `count` with a comma between each group of three
+/// digits, and its sign before them.
+pub fn thousands(count: impl std::fmt::Display) -> String {
+    let text = count.to_string();
+    let (sign, digits) = text.split_at(usize::from(text.starts_with('-')));
+    let mut grouped = String::with_capacity(text.len() + digits.len() / 3);
+    grouped.push_str(sign);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_thousands_groups_digits_by_three() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_000), "1,000");
+        assert_eq!(thousands(12_345), "12,345");
+        assert_eq!(thousands(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn test_thousands_keeps_the_sign_of_a_negative_number_before_its_digits() {
+        assert_eq!(thousands(-1), "-1");
+        assert_eq!(thousands(-123), "-123");
+        assert_eq!(thousands(-1_234), "-1,234");
+        assert_eq!(thousands(-123_456), "-123,456");
     }
 }

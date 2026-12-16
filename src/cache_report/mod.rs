@@ -9,10 +9,11 @@ mod by_step_gap;
 mod columns;
 mod figures;
 mod one_hour_writes;
+mod session_groups;
 mod steps;
 
 use crate::db;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::Path;
 
@@ -146,58 +147,11 @@ impl Window {
     }
 }
 
-/// One item per Session, in the order each Session first appears, which
-/// sections keep for Sessions that sort as equal.
-struct SessionGroups<'a, T> {
-    items: Vec<T>,
-    indexes: HashMap<&'a str, usize>,
-}
-
-impl<'a, T> SessionGroups<'a, T> {
-    fn new() -> Self {
-        Self {
-            items: Vec::new(),
-            indexes: HashMap::new(),
-        }
-    }
-
-    /// The item of the Session `session_id`, made with `new` the first time
-    /// the Session appears.
-    fn entry(&mut self, session_id: &'a str, new: impl FnOnce() -> T) -> &mut T {
-        let index = *self.indexes.entry(session_id).or_insert_with(|| {
-            self.items.push(new());
-            self.items.len() - 1
-        });
-        &mut self.items[index]
-    }
-
-    /// The items, in the order their Sessions first appeared.
-    fn into_vec(self) -> Vec<T> {
-        self.items
-    }
-}
-
 /// `count` followed by the word Step, in the plural unless `count` is 1:
 /// "1 step", "1,284 steps".
 fn step_count(count: usize) -> String {
     let noun = if count == 1 { "step" } else { "steps" };
-    format!("{} {noun}", thousands(count))
-}
-
-/// The whole number `count` with a comma between each group of three
-/// digits, and its sign before them.
-fn thousands(count: impl std::fmt::Display) -> String {
-    let text = count.to_string();
-    let (sign, digits) = text.split_at(usize::from(text.starts_with('-')));
-    let mut grouped = String::with_capacity(text.len() + digits.len() / 3);
-    grouped.push_str(sign);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
+    format!("{} {noun}", columns::thousands(count))
 }
 
 #[cfg(test)]
@@ -218,23 +172,6 @@ mod tests {
 
         assert_eq!(window.since, None);
         assert_eq!(window.label, "all history");
-    }
-
-    #[test]
-    fn test_thousands_groups_digits_by_three() {
-        assert_eq!(thousands(0), "0");
-        assert_eq!(thousands(999), "999");
-        assert_eq!(thousands(1_000), "1,000");
-        assert_eq!(thousands(12_345), "12,345");
-        assert_eq!(thousands(1_234_567), "1,234,567");
-    }
-
-    #[test]
-    fn test_thousands_keeps_the_sign_of_a_negative_number_before_its_digits() {
-        assert_eq!(thousands(-1), "-1");
-        assert_eq!(thousands(-123), "-123");
-        assert_eq!(thousands(-1_234), "-1,234");
-        assert_eq!(thousands(-123_456), "-123,456");
     }
 
     #[test]
