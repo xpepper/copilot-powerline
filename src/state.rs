@@ -132,7 +132,7 @@ where
 /// `.json`, `.lock`, `.lock.reclaim` or a leftover `.tmp.<pid>`. A bare prefix
 /// is not enough, so unrelated files that happen to share a kind's name are
 /// never deleted.
-fn is_prunable_name(name: &str) -> bool {
+pub(crate) fn is_prunable_name(name: &str) -> bool {
     PRUNABLE_KINDS.iter().any(|kind| {
         name.strip_prefix(kind)
             .and_then(|rest| rest.strip_prefix('_'))
@@ -373,27 +373,16 @@ mod tests {
     }
 
     #[test]
-    fn test_every_state_file_kind_is_prunable() {
-        let names = [
-            crate::spend::snapshot_path("s"),
-            crate::cache_trend::snapshot_path("s"),
-            crate::idle::snapshot_path("s"),
-            crate::month_spend::snapshot_path("s"),
-            crate::github::get_cache_file_path(Path::new("repo"), "branch"),
-            crate::branch_size::cache_path(Path::new("repo"), "branch"),
-            crate::events::state_path("s"),
-        ]
-        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned());
-
-        for name in &names {
-            assert!(is_prunable_name(name), "{name} would never be pruned");
+    fn test_every_prunable_kind_produces_prunable_session_and_branch_files() {
+        for kind in PRUNABLE_KINDS {
+            for path in [
+                session_file(kind, "s"),
+                branch_file(kind, Path::new("repo"), "branch"),
+            ] {
+                let name = path.file_name().unwrap().to_string_lossy();
+                assert!(is_prunable_name(&name), "{name} would never be pruned");
+            }
         }
-        assert!(!is_prunable_name(
-            &crate::mode::override_file_path()
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-        ));
         assert!(!is_prunable_name(PRUNE_MARKER));
     }
 

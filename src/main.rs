@@ -545,3 +545,36 @@ fn main() {
 
     state::prune_if_due(&state::base_dir(), std::time::SystemTime::now());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_every_state_file_kind_is_prunable() {
+        let prunable = [
+            spend::snapshot_path("s"),
+            cache_trend::snapshot_path("s"),
+            idle::snapshot_path("s"),
+            month_spend::snapshot_path("s"),
+            github::get_cache_file_path(Path::new("repo"), "branch"),
+            branch_size::cache_path(Path::new("repo"), "branch"),
+            events::state_path("s"),
+        ];
+
+        for path in &prunable {
+            let name = path.file_name().unwrap().to_string_lossy();
+            assert!(
+                state::is_prunable_name(&name),
+                "{name} would never be pruned"
+            );
+        }
+        for path in [mode::override_file_path(), cycle_usage::cache_path()] {
+            let name = path.file_name().unwrap().to_string_lossy();
+            assert!(
+                !state::is_prunable_name(&name),
+                "{name} is global state and must not be pruned"
+            );
+        }
+    }
+}
