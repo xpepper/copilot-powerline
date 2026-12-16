@@ -125,6 +125,32 @@ mod tests {
     }
 
     #[test]
+    fn test_step_up_to_the_ratio_is_not_a_spike() {
+        // 1.5x the session's cost per token, then exactly 2x: the rule wants
+        // more than `ratio` times the rate so far.
+        let prev = snap(40 * CENT, 100_000, false);
+        assert!(!assess(Some(prev), 100 * CENT, 200_000, RULE).alert);
+        assert!(!assess(Some(prev), 120 * CENT, 200_000, RULE).alert);
+    }
+
+    #[test]
+    fn test_step_costing_the_minimum_is_assessed() {
+        // 10x the rate for exactly `min_usd`: only a cheaper step is ignored.
+        let prev = snap(50 * CENT, 100_000, false);
+        let s = assess(Some(prev), 55 * CENT, 101_000, RULE);
+        assert_eq!(s, snap(55 * CENT, 101_000, true));
+    }
+
+    #[test]
+    fn test_fewer_tokens_with_more_spend_rebaselines() {
+        // The token total can drop while the spend keeps growing; either
+        // counter going down ends the old baseline.
+        let prev = snap(50 * CENT, 100_000, true);
+        let s = assess(Some(prev), 80 * CENT, 90_000, RULE);
+        assert_eq!(s, snap(80 * CENT, 90_000, false));
+    }
+
+    #[test]
     fn test_no_baseline_without_prior_tokens() {
         let prev = snap(0, 0, false);
         assert!(!assess(Some(prev), 90 * CENT, 1_000, RULE).alert);
