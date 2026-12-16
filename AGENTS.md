@@ -23,6 +23,7 @@ List the tree for the layout; one file per Segment lives in `src/segments/`. Not
 - In `ci.yml`, a pull request that only changes Markdown skips the Rust jobs (`scripts/docs-only-change` decides). `CI ok` is the only required check on `main`: a new required job must go in its `needs`.
 - Each `scripts/<name>[.sh]` has a `tests/test-<name>.sh`, run by a step in the CI ShellCheck job; a new script needs both.
 - [CODING_STANDARDS.md](CODING_STANDARDS.md): the judgement calls that a reviewer applies to a diff.
+- [walkthrough.md](walkthrough.md): linear codebase tour with prose pointers to files and symbols (no line-number excerpts or counts) plus live Showboat CLI demos. Update it when changing CLI output, subcommands, or symbols it names (routine internal edits do not touch it), and verify after `cargo build --release` with `uvx showboat verify walkthrough.md`.
 - `tests/*_wiring.rs` run the built binary against a throwaway `HOME` (shared fixture in `tests/common/mod.rs`). Use them for what `main` wires up, which unit tests cannot see.
 
 ---
