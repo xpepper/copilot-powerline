@@ -106,6 +106,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_render_tokens_alert_starts_above_the_threshold() {
+        let threshold = TokensConfig::default().alert_threshold;
+
+        assert_eq!(
+            render_with(IconSet::Plain, threshold, 50.0),
+            "Tokens: 100k/200k (50%)"
+        );
+        assert_eq!(
+            render_with(IconSet::Plain, threshold + 1, 50.0),
+            "Tokens: 🔥 100k/200k (50%)"
+        );
+    }
+
     // Helpers.
 
     /// The tokens segment for a context of `tokens` out of 200k at
