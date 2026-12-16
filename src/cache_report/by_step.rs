@@ -1,10 +1,9 @@
 //! The Cache Cost Report's Step-by-Step breakdown of one Session: what each
 //! Step sent and cost, and which Steps were Prefix Losses.
 
-use super::columns::describe;
+use super::columns::{describe, thousands};
 use super::figures::Figures;
 use super::steps::{PricedStep, StepGap};
-use super::thousands;
 use crate::db::SessionRow;
 use std::borrow::Cow;
 use std::fmt::Write;

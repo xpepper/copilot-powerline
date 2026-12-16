@@ -76,7 +76,7 @@ fn report_sections_do_not_import_from_each_other() {
     assert!(
         violations.is_empty(),
         "report sections must not import from each other: put what two of them need in \
-         figures.rs or columns.rs:\n{}",
+         figures.rs, columns.rs, or session_groups.rs:\n{}",
         violations.join("\n")
     );
 }
@@ -84,7 +84,7 @@ fn report_sections_do_not_import_from_each_other() {
 #[test]
 fn section_modules_are_the_declared_modules_that_sections_do_not_share() {
     let mod_rs = "mod by_model;\npub mod by_step;\npub(crate) mod by_session;\nmod by_gap; // note\n\
-                  mod columns;\nmod figures;\nmod steps;\n\
+                  mod columns;\nmod figures;\nmod session_groups;\nmod steps;\n\
                   use crate::db;\n#[cfg(test)]\nmod tests {\n    mod nested;\n}\n";
 
     assert_eq!(
@@ -123,7 +123,7 @@ fn an_import_of_shared_code_or_of_the_parent_is_not_a_section_import() {
 // Helpers.
 
 /// The modules of `src/cache_report/` that sections share, and so may import.
-const SHARED_MODULES: [&str; 3] = ["steps", "columns", "figures"];
+const SHARED_MODULES: [&str; 4] = ["steps", "columns", "figures", "session_groups"];
 
 /// The modules `mod.rs` declares with `mod name;` (whatever its visibility, and
 /// with or without a trailing comment), minus the shared ones.

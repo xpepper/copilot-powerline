@@ -430,7 +430,7 @@ The core analysis lives in [`src/cache_report/steps.rs`](src/cache_report/steps.
 
 `prefix_loss_cost_usd` prices the lost prefix at the rate that paid for it (1-hour cache write, 5-minute cache write, or plain input) minus the cache-read rate.
 
-Two other shared modules under `src/cache_report/` (`figures.rs` and `columns.rs`) sum and align columns, while five independent section modules (`by_model.rs`, `by_session.rs`, `by_step_gap.rs` for Prefix Loss rate by **Step Gap** per **Model Family**, `one_hour_writes.rs`, and `by_step.rs` for the `--session` drill-down) render the tables without importing from one another.
+Three other shared modules under `src/cache_report/` (`figures.rs`, `session_groups.rs`, and `columns.rs`) sum figures, group Steps by Session, and format columns, while five independent section modules (`by_model.rs`, `by_session.rs`, `by_step_gap.rs` for Prefix Loss rate by **Step Gap** per **Model Family**, `one_hour_writes.rs`, and `by_step.rs` for the `--session` drill-down) render the tables without importing from one another.
 
 A demo on an invented database with two Sessions: in `a1b2c3`, Step 3 arrives 38 minutes after Step 2, long after Claude's 5-minute Prompt Cache expired, so it rewrites 55k tokens instead of reading them:
 

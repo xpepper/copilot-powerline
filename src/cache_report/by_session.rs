@@ -1,9 +1,9 @@
 //! The Cache Cost Report's most expensive Sessions: what each of them was
 //! billed, where it ran and what it was about.
 
-use super::SessionGroups;
 use super::columns::{cut, repo, summary};
 use super::figures::Figures;
+use super::session_groups::SessionGroups;
 use super::steps::PricedStep;
 use crate::db::SessionRow;
 use std::collections::HashMap;
