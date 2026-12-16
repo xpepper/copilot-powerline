@@ -78,7 +78,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "copilot-powerline-idle-{}-{}.json",
             std::process::id(),
-            crate::github::current_timestamp()
+            crate::utc::now()
         ));
 
         assert_eq!(idle_seconds(&path, 90_000, 1_000), Some(0));
@@ -96,7 +96,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "copilot-powerline-idle-none-{}-{}.json",
             std::process::id(),
-            crate::github::current_timestamp()
+            crate::utc::now()
         ));
 
         assert_eq!(idle_seconds(&path, 0, 1_000), None);
@@ -109,7 +109,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "copilot-powerline-idle-back-{}-{}.json",
             std::process::id(),
-            crate::github::current_timestamp()
+            crate::utc::now()
         ));
 
         assert_eq!(idle_seconds(&path, 90_000, 1_000), Some(0));

@@ -74,10 +74,10 @@ pub fn fetch_and_write_cycle_cache(cache_path: &Path) {
     let usage = crate::worker::output_with_timeout(&mut command, crate::worker::WORKER_TIMEOUT)
         .and_then(|out| parse_api_output(out.status.success(), &out.stdout));
     let entry = match usage {
-        Some(usage) => entry_from(Some(usage), None, crate::github::current_timestamp()),
+        Some(usage) => entry_from(Some(usage), None, utc::now()),
         None => {
             let previous: Option<CacheEntry> = crate::worker::read_cache(cache_path);
-            entry_from(None, previous.as_ref(), crate::github::current_timestamp())
+            entry_from(None, previous.as_ref(), utc::now())
         }
     };
     crate::worker::write_cache(cache_path, &entry);

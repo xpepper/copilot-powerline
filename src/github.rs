@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 /// The verdict a pull request's reviews add up to (see `GLOSSARY.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,13 +48,6 @@ impl Timestamped for PrCacheEntry {
     fn cached_at(&self) -> u64 {
         self.timestamp
     }
-}
-
-pub fn current_timestamp() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 pub fn is_gh_available() -> bool {
@@ -260,11 +253,11 @@ pub fn fetch_and_write_pr_cache(repo_dir: &Path, cache_path: &Path, show_unresol
                         },
                     );
             }
-            entry_from(Some(pr), None, current_timestamp())
+            entry_from(Some(pr), None, crate::utc::now())
         }
         None => {
             let previous: Option<PrCacheEntry> = crate::worker::read_cache(cache_path);
-            entry_from(None, previous.as_ref(), current_timestamp())
+            entry_from(None, previous.as_ref(), crate::utc::now())
         }
     };
 
@@ -333,7 +326,7 @@ pub fn get_pr_info(
     let entry: Option<PrCacheEntry> = crate::worker::read_cache_refreshing(
         &cache_path,
         config.cache_ttl_seconds,
-        current_timestamp(),
+        crate::utc::now(),
         |path| spawn_background_fetch(repo_dir, path, config.show_unresolved),
     );
 
@@ -486,7 +479,7 @@ mod tests {
         let temp_file = std::env::temp_dir().join(format!(
             "test_cache_old_{}_{}.json",
             std::process::id(),
-            current_timestamp()
+            crate::utc::now()
         ));
         fs::write(
             &temp_file,
@@ -651,7 +644,7 @@ mod tests {
         let temp_file = std::env::temp_dir().join(format!(
             "{name}_{}_{}.json",
             std::process::id(),
-            current_timestamp()
+            crate::utc::now()
         ));
         write_cache(&temp_file, entry);
         let loaded = read_cache::<PrCacheEntry>(&temp_file).unwrap();

@@ -135,9 +135,7 @@ fn main() {
                 .unwrap_or_else(|| PathBuf::from("session-store.db"));
             let report = match &args.session {
                 Some(prefix) => cache_report::run_session(&db_path, prefix, args.all_steps),
-                None => {
-                    cache_report::run(&db_path, args.days, args.top, github::current_timestamp())
-                }
+                None => cache_report::run(&db_path, args.days, args.top, utc::now()),
             };
             match report {
                 Ok(report) => print!("{report}"),
@@ -244,7 +242,7 @@ fn main() {
         branch_size::get_branch_size(
             &branch_size::cache_path(repo_dir, branch),
             config.branch_size.cache_ttl_seconds,
-            github::current_timestamp(),
+            utc::now(),
             |cache_path| {
                 branch_size::spawn_background_fetch(
                     repo_dir,
@@ -260,7 +258,7 @@ fn main() {
             cycle_usage::get_cycle_usage(
                 &cycle_usage::cache_path(),
                 config.cycle_cost.cache_ttl_seconds,
-                github::current_timestamp(),
+                utc::now(),
                 cycle_usage::spawn_background_fetch,
             )
         } else {
@@ -271,11 +269,9 @@ fn main() {
         let session_id = input.session_id.as_deref();
         let query = || db::get_month_other_sessions_nano(&db_path, session_id);
         match session_id {
-            Some(id) => month_spend::other_sessions_nano(
-                &month_spend::snapshot_path(id),
-                github::current_timestamp(),
-                query,
-            ),
+            Some(id) => {
+                month_spend::other_sessions_nano(&month_spend::snapshot_path(id), utc::now(), query)
+            }
             None => query(),
         }
     } else {
@@ -305,7 +301,7 @@ fn main() {
             &cache_trend::snapshot_path(id),
             input_tokens,
             input.context_window.total_cache_read_tokens.unwrap_or(0),
-            github::current_timestamp(),
+            utc::now(),
             cache_trend::MissRule {
                 min_tokens: config.cache.miss_min_tokens,
                 visible_seconds: config.cache.miss_visible_seconds,
@@ -320,7 +316,7 @@ fn main() {
         idle::idle_seconds(
             &idle::snapshot_path(id),
             input.context_window.session_tokens(),
-            github::current_timestamp(),
+            utc::now(),
         )
     } else {
         None
@@ -333,7 +329,7 @@ fn main() {
             input.model.as_ref().and_then(|model| model.id.as_deref()),
             Some("auto" | "hydrafusion" | "hydrafusion-max")
         );
-    let now = github::current_timestamp();
+    let now = utc::now();
     let state_path = input.session_id.as_deref().map(events::state_path);
     let event_log = if (tool_overhead::is_visible(&segments, &config.tool_overhead)
         || flash_segment::is_visible(&segments, &config.flash)
@@ -385,7 +381,7 @@ fn main() {
         payload_log::append(
             &log_path,
             &payload_log::Entry {
-                now: github::current_timestamp(),
+                now: utc::now(),
                 session_id: input.session_id.as_deref(),
                 total_tokens: input.context_window.session_tokens(),
                 total_nano_aiu: session_nano,
@@ -548,4 +544,37 @@ fn main() {
     println!("{output}");
 
     state::prune_if_due(&state::base_dir(), std::time::SystemTime::now());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_every_state_file_kind_is_prunable() {
+        let prunable = [
+            spend::snapshot_path("s"),
+            cache_trend::snapshot_path("s"),
+            idle::snapshot_path("s"),
+            month_spend::snapshot_path("s"),
+            github::get_cache_file_path(Path::new("repo"), "branch"),
+            branch_size::cache_path(Path::new("repo"), "branch"),
+            events::state_path("s"),
+        ];
+
+        for path in &prunable {
+            let name = path.file_name().unwrap().to_string_lossy();
+            assert!(
+                state::is_prunable_name(&name),
+                "{name} would never be pruned"
+            );
+        }
+        for path in [mode::override_file_path(), cycle_usage::cache_path()] {
+            let name = path.file_name().unwrap().to_string_lossy();
+            assert!(
+                !state::is_prunable_name(&name),
+                "{name} is global state and must not be pruned"
+            );
+        }
+    }
 }
