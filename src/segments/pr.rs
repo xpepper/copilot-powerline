@@ -181,10 +181,10 @@ mod tests {
 
     #[test]
     fn test_render_pr_hyperlink_and_colors() {
-        let cfg = PrConfig::default();
-        let p = Palette::for_theme("colorblind");
-        let pr = reviewed_pr(None, None);
-        let rendered = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
+        let rendered = render_with_colours(
+            &PrConfig::default(),
+            "https://github.com/xpepper/copilot-powerline/pull/50",
+        );
 
         // Must contain OSC 8 hyperlink sequence.
         assert!(rendered.contains(
@@ -198,18 +198,11 @@ mod tests {
 
     #[test]
     fn test_render_pr_hyperlinks_www_github_urls() {
-        let cfg = PrConfig::default();
-        let p = Palette::for_theme("colorblind");
-
         for url in [
             "https://www.github.com",
             "https://www.github.com/xpepper/copilot-powerline/pull/50",
         ] {
-            let pr = PullRequestInfo {
-                url: url.to_string(),
-                ..reviewed_pr(None, None)
-            };
-            let rendered = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
+            let rendered = render_with_colours(&PrConfig::default(), url);
 
             assert!(
                 rendered.contains(&format!("\x1b]8;;{url}\x1b\\")),
@@ -220,16 +213,10 @@ mod tests {
 
     #[test]
     fn test_render_pr_rejects_malicious_url() {
-        let cfg = PrConfig::default();
-        let p = Palette::for_theme("colorblind");
-        let pr = PullRequestInfo {
-            number: 50,
-            url: "https://github.com/org/repo/pull/50\x1b]52;c;ZXZpbA==\x07".to_string(),
-            state: None,
-            review_state: None,
-            unresolved_threads: None,
-        };
-        let rendered = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
+        let rendered = render_with_colours(
+            &PrConfig::default(),
+            "https://github.com/org/repo/pull/50\x1b]52;c;ZXZpbA==\x07",
+        );
 
         // Must not carry the injected escape sequence through to stdout.
         assert!(!rendered.contains("\x1b]52"));
@@ -240,13 +227,8 @@ mod tests {
 
     #[test]
     fn test_render_pr_rejects_non_github_url() {
-        let cfg = PrConfig::default();
-        let p = Palette::for_theme("colorblind");
-        let pr = PullRequestInfo {
-            url: "https://evil.example.com/pull/50".to_string(),
-            ..reviewed_pr(None, None)
-        };
-        let rendered = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
+        let rendered =
+            render_with_colours(&PrConfig::default(), "https://evil.example.com/pull/50");
 
         assert!(!rendered.contains("\x1b]8;;"));
         assert!(rendered.contains("#50"));
@@ -254,13 +236,10 @@ mod tests {
 
     #[test]
     fn test_render_pr_no_hyperlinks() {
-        let cfg = PrConfig {
-            hyperlinks: false,
-            ..Default::default()
-        };
-        let p = Palette::for_theme("colorblind");
-        let pr = reviewed_pr(None, None);
-        let rendered = render_pr_segment(Some(&pr), &cfg, IconSet::Plain, &p).unwrap();
+        let rendered = render_with_colours(
+            &colour_only(),
+            "https://github.com/xpepper/copilot-powerline/pull/50",
+        );
 
         // Must NOT contain OSC 8 sequence.
         assert!(!rendered.contains("\x1b]8;;"));
@@ -532,6 +511,17 @@ mod tests {
             show_review_state: true,
             ..colour_only()
         }
+    }
+
+    /// The segment for an open Pull Request with `url` and `config`, in a
+    /// theme with colours.
+    fn render_with_colours(config: &PrConfig, url: &str) -> String {
+        let pr = PullRequestInfo {
+            url: url.to_string(),
+            ..reviewed_pr(None, None)
+        };
+        let p = Palette::for_theme("colorblind");
+        render_pr_segment(Some(&pr), config, IconSet::Plain, &p).unwrap()
     }
 
     fn assert_number_only(rendered: &str, colour: &str, palette: &Palette) {
