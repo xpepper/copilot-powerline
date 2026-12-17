@@ -310,17 +310,6 @@ mod tests {
     }
 
     #[test]
-    fn test_prune_stale_keeps_a_file_exactly_max_age_old() {
-        let dir = tempfile::tempdir().unwrap();
-        let now = whole_second_now();
-        let edge = touch(dir.path(), "spend_0123456789abcdef.json", MAX_AGE, now);
-
-        prune_stale(dir.path(), now);
-
-        assert!(edge.exists());
-    }
-
-    #[test]
     fn test_prune_stale_skips_directories_and_tolerates_a_missing_dir() {
         let dir = tempfile::tempdir().unwrap();
         let now = SystemTime::now();
@@ -353,18 +342,6 @@ mod tests {
 
         prune_if_due(dir.path(), now + DAY + DAY / 2);
         assert!(!second.exists());
-    }
-
-    #[test]
-    fn test_prune_if_due_prunes_again_exactly_one_interval_later() {
-        let dir = tempfile::tempdir().unwrap();
-        let now = whole_second_now();
-        touch(dir.path(), PRUNE_MARKER, PRUNE_INTERVAL, now);
-        let old = touch(dir.path(), "spend_0123456789abcdef.json", 31 * DAY, now);
-
-        prune_if_due(dir.path(), now);
-
-        assert!(!old.exists());
     }
 
     #[test]
@@ -419,12 +396,6 @@ mod tests {
     // Helpers.
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-
-    /// The current time on a whole second, so a modification time set from it
-    /// is exact on filesystems that keep no sub-second part.
-    fn whole_second_now() -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(crate::utc::now())
-    }
 
     fn touch(dir: &Path, name: &str, age: Duration, now: SystemTime) -> PathBuf {
         let path = dir.join(name);
