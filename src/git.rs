@@ -57,10 +57,10 @@ fn find_git_dir(start_path: &Path) -> Option<(PathBuf, PathBuf)> {
             return Some((current.to_path_buf(), git_dir));
         }
 
-        match current.parent() {
-            Some(p) if p != current => current = p,
-            _ => break,
-        }
+        let Some(p) = current.parent() else {
+            break;
+        };
+        current = p;
     }
 
     None
