@@ -77,6 +77,18 @@ Before pushing a PR branch that changes Rust code, run `scripts/mutants-diff`; k
 
 On pull requests, CI's `Mutants` job runs the same script. It is advisory, not a required check: survivors are listed in the job summary and the `mutants.out` artifact.
 
+To survey whole files instead of a diff, for example to find again the survivors of an old list, call cargo-mutants directly, in the environment that `scripts/mutants-diff` sets up (a throwaway `HOME` under `target/`, with the real `RUSTUP_HOME` and `CARGO_HOME`):
+
+```bash
+cargo mutants --test-tool nextest --no-shuffle --file src/<path>.rs --output target/<name> \
+  -- --no-fail-fast --test-threads 3
+```
+
+- Keep the worktree out of the system temp dir. With the throwaway `HOME` inside it, `test_state_lives_in_the_private_cache_dir_not_the_shared_temp_dir` fails, and so does the unmutated baseline.
+- Always add `--no-fail-fast`. Without it, nextest stops after the first failure, so a timing-sensitive wiring test that fails under load counts as the only test that caught a mutant it cannot catch, and a survivor is reported caught. `--test-threads 3` caps each job at three test threads, which keeps four jobs within twelve cores. Expect about five mutants a minute with four jobs.
+- Run one instance at a time, with no other cargo work beside it.
+- Read each verdict by the tests that failed for it, in `target/<name>/mutants.out/log/`. A unit test of the mutated file makes the verdict solid. A lone wiring test does not.
+
 ---
 
 ## 6. Commits, Pull Requests and Releases
