@@ -1,5 +1,7 @@
-# cargo-mutants configuration. Survivors listed here were triaged as not
-# worth a test; say why next to each one.
+# cargo-mutants configuration. Survivors listed here are equivalent mutants,
+# fast paths, or incidental boundaries not worth pinning with a test. Match by
+# file and function name (never by line or column number) and say why next to
+# each one.
 exclude_re = [
     # Starts a detached worker. Testing it needs timing-sensitive waits for a
     # process nobody can join; tests/cycle_usage_wiring.rs covers the worker.
@@ -19,19 +21,12 @@ exclude_re = [
     # Equivalent: the read-only and URI open flags share no bits, so `|` and
     # `^` give the same flags.
     'src/db\.rs:.*replace \| with \^ in open_read_only',
-    # Equivalent: `Path::parent` never returns the path itself. At a root it
-    # returns `None`, which ends the walk on the `break` arm.
-    'src/git\.rs:.*replace match guard p != current with true in find_git_dir',
     # Equivalent in practice: the override is removed right after it was read,
     # so `NotFound` needs a concurrent `--toggle` to delete it in between.
     'src/mode\.rs:.*replace match guard e\.kind\(\) != std::io::ErrorKind::NotFound with true in toggle',
-    # Equivalent: a step that spends no more than before is no spike on
-    # either path. It costs less than a positive `min_usd`, and without that
-    # floor its rate is zero or below, never above the session's. The line
-    # number keeps this from the token and `min_usd` edges, which are tested.
-    'src/spend\.rs:51:17: replace < with (<=|==) in assess',
-    # Equivalent: `v` is unsigned, so `v >= 0` always holds and the guard may
-    # as well be gone. A zero count then takes the `Some(v)` arm and formats
-    # as `0`, the same as the `_` arm returns.
-    'src/segments/tokens\.rs:10:(20|22): replace .* with (true|>=) in format_tokens',
+    # Best-effort housekeeping: pruning a 30-day state file at exact MAX_AGE
+    # vs one second later, or rescanning at exact PRUNE_INTERVAL vs one second
+    # later, is not a user-facing contract.
+    'src/state\.rs:.*replace > with >= in prune_stale',
+    'src/state\.rs:.*replace < with <= in prune_if_due',
 ]

@@ -48,12 +48,18 @@ pub fn assess(
     if nano_aiu == prev.nano_aiu && total_tokens == prev.total_tokens {
         return prev;
     }
-    if nano_aiu < prev.nano_aiu || total_tokens < prev.total_tokens || prev.total_tokens == 0 {
+    let (Some(step_nano), Some(step_tokens)) = (
+        nano_aiu.checked_sub(prev.nano_aiu),
+        total_tokens.checked_sub(prev.total_tokens),
+    ) else {
+        return baseline(false);
+    };
+    if prev.total_tokens == 0 {
         return baseline(false);
     }
 
-    let step_nano = (nano_aiu - prev.nano_aiu) as f64;
-    let step_tokens = (total_tokens - prev.total_tokens) as f64;
+    let step_nano = step_nano as f64;
+    let step_tokens = step_tokens as f64;
     if step_nano / NANO_AIU_PER_USD < rule.min_usd {
         return baseline(false);
     }
@@ -119,9 +125,16 @@ mod tests {
 
     #[test]
     fn test_counters_going_down_rebaseline() {
-        let prev = snap(80 * CENT, 110_000, true);
-        let s = assess(Some(prev), 5 * CENT, 2_000, RULE);
-        assert_eq!(s, snap(5 * CENT, 2_000, false));
+        // Either counter going down ends the old baseline.
+        let prev = snap(80 * CENT, 100_000, true);
+        for (label, nano_aiu, total_tokens) in [
+            ("both drop", 5 * CENT, 2_000),
+            ("tokens drop", 90 * CENT, 90_000),
+            ("spend drops", 50 * CENT, 110_000),
+        ] {
+            let s = assess(Some(prev), nano_aiu, total_tokens, RULE);
+            assert_eq!(s, snap(nano_aiu, total_tokens, false), "{label}");
+        }
     }
 
     #[test]
@@ -139,15 +152,6 @@ mod tests {
         let prev = snap(50 * CENT, 100_000, false);
         let s = assess(Some(prev), 55 * CENT, 101_000, RULE);
         assert_eq!(s, snap(55 * CENT, 101_000, true));
-    }
-
-    #[test]
-    fn test_fewer_tokens_with_more_spend_rebaselines() {
-        // The token total can drop while the spend keeps growing; either
-        // counter going down ends the old baseline.
-        let prev = snap(50 * CENT, 100_000, true);
-        let s = assess(Some(prev), 80 * CENT, 90_000, RULE);
-        assert_eq!(s, snap(80 * CENT, 90_000, false));
     }
 
     #[test]

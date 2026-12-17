@@ -73,7 +73,12 @@ echo '{"context_window":{"current_context_tokens":120000,"displayed_context_limi
 
 Verify in this order, so a review fix never forces a second `scripts/mutants-diff` run: targeted tests, then `/code-review`, then ask the user to run any review that only they can start (such as `/duplication-review`) and wait for it, then `scripts/check`, `cargo build --release` and `scripts/mutants-diff` once, last.
 
-Before pushing a PR branch that changes Rust code, run `scripts/mutants-diff`; kill every MISSED mutant with a test, or exclude it in [.cargo/mutants.toml](.cargo/mutants.toml) with the reason.
+Before pushing a PR branch that changes Rust code, run `scripts/mutants-diff` and triage every MISSED mutant in this order:
+
+1. **Redundant code**: delete or simplify the code instead of writing a test or an exclusion.
+2. **User-visible rule**: kill the mutant through a public seam (prefer a tighter assertion or a new row in an existing table test over a separate test per mutant).
+3. **Equivalent mutant, fast path, or incidental heuristic**: exclude it in [.cargo/mutants.toml](.cargo/mutants.toml) by file and function name (never by line or column number) with the reason, rather than calling private helpers or adding mocks to force a catch.
+4. **Unclear boundary**: when a surviving operator looks incidental rather than part of a contract, ask before pinning it with a test.
 
 On pull requests, CI's `Mutants` job runs the same script. It is advisory, not a required check: survivors are listed in the job summary and the `mutants.out` artifact.
 

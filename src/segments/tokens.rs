@@ -6,10 +6,7 @@ use crate::theme::Palette;
 pub const NAME: &str = "tokens";
 
 pub fn format_tokens(n: Option<u64>) -> String {
-    let count = match n {
-        Some(v) if v > 0 => v,
-        _ => return "0".to_string(),
-    };
+    let count = n.unwrap_or(0);
 
     if count >= 1_000_000 {
         format!("{:.1}M", count as f64 / 1_000_000.0)
