@@ -24,6 +24,30 @@ fn test_each_payload_segment_renders_when_listed() {
     }
 }
 
+#[test]
+fn test_unknown_segment_name_leaves_the_rest_of_the_config_applied() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(
+        r#"
+        segments = ["tokens", "session_cots", "session_cost"]
+
+        [tokens]
+        prefix = "Ctx:"
+
+        [session_cost]
+        currency_symbol = "€"
+        "#,
+    );
+
+    let output = sandbox.refresh_output(PAYLOAD, &PLAIN, &[]);
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let line = String::from_utf8(output.stdout).unwrap();
+    assert_shows(&line, "Ctx: 🔥 150k/200k (75%)");
+    assert_shows(&line, "Session: €50.00");
+}
+
 // Helpers.
 
 /// One refresh with `segments = [segment]` and a payload in which every

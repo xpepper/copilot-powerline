@@ -4,6 +4,7 @@ pub mod cache_expiry;
 pub mod cycle_cost;
 pub mod flash;
 pub mod fusion;
+pub mod known;
 pub mod model;
 pub mod month_cost;
 pub mod pr;

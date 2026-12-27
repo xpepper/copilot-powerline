@@ -248,6 +248,8 @@ While `theme` is `colorblind` (the default), the status line reads `theme` from 
 
 If your `powerline.toml` sets `segments` or `compact_segments`, segments added in later releases (such as `cache_expiry`) only show once you add them to those lists.
 
+A name in `segments` or `compact_segments` that matches no segment, such as a typo, is skipped, and the rest of the config still applies. `copilot-powerline doctor` lists these names.
+
 Upgrading from 0.8.0 or earlier: `[cache_expiry]` no longer reads `ttl_seconds` or `hint`, and ignores them if set. The reminder now waits `idle_seconds` (default 1800), and the `/clear` hint is gone. An old `ttl_seconds` is not carried over, because it was the cache lifetime (300) and would bring back the 5-minute warning.
 
 ### Compact mode
@@ -424,6 +426,9 @@ Run `copilot-powerline doctor` to check your config, Copilot CLI's status-line c
 
 - **Icons look like question marks or boxes?**
   Make sure your terminal font is a [Nerd Font](https://www.nerdfonts.com/) (such as *JetBrainsMono Nerd Font*, *Hack Nerd Font*, or *FiraCode Nerd Font*). Alternatively, switch to emoji icons by setting `icon_set = "emoji"` or plain text with `icon_set = "plain"` in `powerline.toml`.
+
+- **A segment you listed never shows?**
+  Run `copilot-powerline doctor`: it warns about each name in `segments` or `compact_segments` that matches no segment. A segment with a correct name can also hide because it has nothing to show (see [Status Line Legend & Segments](#status-line-legend--segments)).
 
 - **Copilot shows a blank statusline?**
   Ensure `copilot-powerline` is in your `PATH` or use the full path in `~/.copilot/settings.json`: `~/.local/bin/copilot-powerline` (shell installer), `~/.cargo/bin/copilot-powerline` (Cargo), or the output of `which copilot-powerline`.

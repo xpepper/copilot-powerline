@@ -5,6 +5,7 @@
 
 use crate::cli::Cli;
 use crate::config::{self, Config, ConfigLoadError};
+use crate::segments::known;
 use crate::{db, github, worker};
 use clap::Parser;
 use serde_json::Value;
@@ -119,7 +120,7 @@ fn check_config(config: Option<&Path>) -> Check {
         |path| on_one_line(&path.display().to_string()),
     );
     match Config::load_from_file(&path) {
-        Ok(_) => Check::ok(format!("read {name}")),
+        Ok(config) => check_segment_names(&config, &name),
         Err(ConfigLoadError::Read(error))
             if error.kind() == io::ErrorKind::NotFound && config.is_none() =>
         {
@@ -136,6 +137,28 @@ fn check_config(config: Option<&Path>) -> Check {
             ))
         }
     }
+}
+
+/// Warns about the names in `segments` and `compact_segments` that match no
+/// segment, which a refresh skips. `file` names the config they come from.
+fn check_segment_names(config: &Config, file: &str) -> Check {
+    let mut unknown = Vec::new();
+    for name in config.segments.iter().chain(&config.compact_segments) {
+        if known::NAMES.contains(&name.as_str()) {
+            continue;
+        }
+        let quoted = format!("\"{}\"", on_one_line(name));
+        if !unknown.contains(&quoted) {
+            unknown.push(quoted);
+        }
+    }
+    if unknown.is_empty() {
+        return Check::ok(format!("read {file}"));
+    }
+    Check::warning(format!(
+        "read {file}, ignoring unknown segment names: {}",
+        unknown.join(", ")
+    ))
 }
 
 /// `text` with control characters replaced by spaces.
@@ -512,7 +535,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn config_warns_once_about_each_unknown_segment_name() {
+        let check = check_config_holding(
+            r#"
+            segments = ["tokens", "session_cots", "session_cots"]
+            compact_segments = ["session_cots", "modle"]
+            "#,
+        );
+
+        assert_check(
+            &check,
+            Status::Warning,
+            r#"ignoring unknown segment names: "session_cots", "modle""#,
+        );
+    }
+
+    #[test]
+    fn config_unknown_segment_name_cannot_break_the_line() {
+        let check = check_config_holding(r#"segments = ["a\n\u001b[31mb"]"#);
+
+        assert_check(&check, Status::Warning, r#""a  [31mb""#);
+    }
+
+    #[test]
+    fn config_accepts_every_segment_name() {
+        let check = check_config_holding(
+            r#"segments = [
+                "tokens", "session_cost", "month_cost", "cycle_cost", "cache",
+                "reasoning", "total_tokens", "cache_expiry", "model", "fusion",
+                "pr", "tool_overhead", "flash", "branch_size",
+            ]"#,
+        );
+
+        assert_check(&check, Status::Ok, "read ");
+        assert!(!check.message.contains("unknown"), "{}", check.message);
+    }
+
     // Helpers.
+
+    /// Checks a config file holding `toml`.
+    fn check_config_holding(toml: &str) -> Check {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("powerline.toml");
+        fs::write(&path, toml).unwrap();
+        check_config(Some(&path))
+    }
 
     fn this_exe() -> PathBuf {
         env::current_exe().unwrap().canonicalize().unwrap()
