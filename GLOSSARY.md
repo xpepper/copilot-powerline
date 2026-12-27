@@ -102,11 +102,17 @@ _Avoid_: Alert, notification, event feed
 ## Spend
 
 **AI Credit**:
-The unit Copilot bills model usage in. Its list price is USD 0.01; what a user actually pays depends on their plan.
+The unit Copilot bills model usage in. Its **List Price** is USD 0.01; what a user actually pays depends on their plan.
 _Avoid_: AIC (in prose), AIU, credit
 
+**Nano AIU**:
+One billionth of an **AI Credit**, the unit Copilot reports usage in.
+
+**List Price**:
+What **AI Credits** are worth in US dollars, at USD 0.01 each. Spend is shown at this price, which need not be what the user pays.
+
 **Session Spend**:
-The AI Credits consumed by the current Session so far, shown in USD at list price.
+The AI Credits consumed by the current Session so far, shown in USD at **List Price**.
 _Avoid_: Session cost, session usage
 
 **Month Spend**:

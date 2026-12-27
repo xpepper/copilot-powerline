@@ -44,6 +44,7 @@ use segments::month_cost::{self, render_month_cost_segment};
 use segments::pr::{self, render_pr_segment};
 use segments::reasoning::{self, render_reasoning_segment};
 use segments::session_cost::{self, render_session_cost_segment};
+use segments::spend_format::NanoAiu;
 use segments::tokens::{self, render_tokens_segment};
 use segments::tool_overhead::{self, render_tool_overhead_segment};
 use segments::total_tokens::{self, render_total_tokens_segment};
@@ -406,7 +407,7 @@ fn main() {
             }
             session_cost::NAME => {
                 if let Some(s) = render_session_cost_segment(
-                    session_nano,
+                    NanoAiu::new(session_nano),
                     spend_spike,
                     &config.session_cost,
                     config.icon_set,
@@ -417,7 +418,7 @@ fn main() {
             }
             month_cost::NAME => {
                 if let Some(s) = render_month_cost_segment(
-                    total_month_nano,
+                    NanoAiu::new(total_month_nano),
                     &config.month_cost,
                     config.icon_set,
                     &palette,
