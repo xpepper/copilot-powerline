@@ -1,3 +1,4 @@
+use crate::units::Usd;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -224,13 +225,13 @@ pub struct CostConfig {
     pub spike_ratio: f64,
     /// Steps cheaper than this (in USD) never count as a spike.
     #[serde(default = "default_spike_min_usd")]
-    pub spike_min_usd: f64,
+    pub spike_min_usd: Usd,
     #[serde(default = "default_spike_icon")]
     pub spike_icon: String,
     /// Flag the session cost once it goes strictly above this many USD.
     /// Unset by default: there is no sensible budget to guess.
     #[serde(default)]
-    pub alert_above_usd: Option<f64>,
+    pub alert_above_usd: Option<Usd>,
     #[serde(default = "default_spend_alert_icon")]
     pub alert_icon: String,
 }
@@ -265,8 +266,8 @@ fn default_spike_ratio() -> f64 {
     2.0
 }
 
-fn default_spike_min_usd() -> f64 {
-    0.05
+fn default_spike_min_usd() -> Usd {
+    Usd::new(0.05)
 }
 
 fn default_currency() -> String {
@@ -296,7 +297,7 @@ pub struct MonthCostConfig {
     /// Flag the month-to-date cost once it goes strictly above this many
     /// USD. Unset by default: there is no sensible budget to guess.
     #[serde(default)]
-    pub alert_above_usd: Option<f64>,
+    pub alert_above_usd: Option<Usd>,
     #[serde(default = "default_spend_alert_icon")]
     pub alert_icon: String,
 }
@@ -338,7 +339,7 @@ pub struct CycleCostConfig {
     /// Flag the cycle cost once it goes strictly above this many USD.
     /// Unset by default: there is no sensible budget to guess.
     #[serde(default)]
-    pub alert_above_usd: Option<f64>,
+    pub alert_above_usd: Option<Usd>,
     #[serde(default = "default_spend_alert_icon")]
     pub alert_icon: String,
     /// How long a fetched value is considered fresh. GitHub caches the
@@ -792,7 +793,7 @@ mod tests {
         // Opt-in until the thresholds are tuned on real sessions.
         assert!(!cfg.session_cost.spike_alert);
         assert_eq!(cfg.session_cost.spike_ratio, 2.0);
-        assert_eq!(cfg.session_cost.spike_min_usd, 0.05);
+        assert_eq!(cfg.session_cost.spike_min_usd, Usd::new(0.05));
         // No sensible default budget: off until the user sets a limit.
         assert_eq!(cfg.session_cost.alert_above_usd, None);
         assert_eq!(cfg.session_cost.alert_icon, "💸 ");
@@ -998,7 +999,7 @@ mod tests {
             alert_above_usd = 5.0
         "#;
         let parsed = Config::from_toml(toml_str).expect("TOML should parse");
-        assert_eq!(parsed.session_cost.alert_above_usd, Some(5.0));
+        assert_eq!(parsed.session_cost.alert_above_usd, Some(Usd::new(5.0)));
         assert_eq!(parsed.session_cost.alert_icon, "💸 ");
     }
 
@@ -1009,7 +1010,7 @@ mod tests {
             alert_above_usd = 300.0
         "#;
         let parsed = Config::from_toml(toml_str).expect("TOML should parse");
-        assert_eq!(parsed.month_cost.alert_above_usd, Some(300.0));
+        assert_eq!(parsed.month_cost.alert_above_usd, Some(Usd::new(300.0)));
         assert_eq!(parsed.month_cost.alert_icon, "💸 ");
         // Independent of the session limit.
         assert_eq!(parsed.session_cost.alert_above_usd, None);
@@ -1065,12 +1066,12 @@ mod tests {
         let prefix = Some("x".to_string());
         all.tokens.prefix = prefix.clone();
         all.session_cost.prefix = prefix.clone();
-        all.session_cost.alert_above_usd = Some(1.0);
+        all.session_cost.alert_above_usd = Some(Usd::new(1.0));
         all.month_cost.prefix = prefix.clone();
-        all.month_cost.alert_above_usd = Some(1.0);
+        all.month_cost.alert_above_usd = Some(Usd::new(1.0));
         all.month_cost.db_path = Some(PathBuf::from("x.db"));
         all.cycle_cost.prefix = prefix.clone();
-        all.cycle_cost.alert_above_usd = Some(1.0);
+        all.cycle_cost.alert_above_usd = Some(Usd::new(1.0));
         all.cache.prefix = prefix.clone();
         all.reasoning.prefix = prefix.clone();
         all.total_tokens.prefix = prefix.clone();

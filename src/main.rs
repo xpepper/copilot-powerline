@@ -25,6 +25,7 @@ mod segments;
 mod spend;
 mod state;
 mod theme;
+mod units;
 mod utc;
 mod worker;
 
@@ -44,11 +45,11 @@ use segments::month_cost::{self, render_month_cost_segment};
 use segments::pr::{self, render_pr_segment};
 use segments::reasoning::{self, render_reasoning_segment};
 use segments::session_cost::{self, render_session_cost_segment};
-use segments::spend_format::NanoAiu;
 use segments::tokens::{self, render_tokens_segment};
 use segments::tool_overhead::{self, render_tool_overhead_segment};
 use segments::total_tokens::{self, render_total_tokens_segment};
 use theme::Palette;
+use units::NanoAiu;
 
 fn read_stdin() -> String {
     let mut buffer = String::new();
@@ -276,7 +277,7 @@ fn main() {
             None => query(),
         }
     } else {
-        0
+        NanoAiu::default()
     };
     let session_nano = input.ai_used.total_nano_aiu;
     let total_month_nano = other_nano + session_nano;
@@ -407,7 +408,7 @@ fn main() {
             }
             session_cost::NAME => {
                 if let Some(s) = render_session_cost_segment(
-                    NanoAiu::new(session_nano),
+                    session_nano,
                     spend_spike,
                     &config.session_cost,
                     config.icon_set,
@@ -418,7 +419,7 @@ fn main() {
             }
             month_cost::NAME => {
                 if let Some(s) = render_month_cost_segment(
-                    NanoAiu::new(total_month_nano),
+                    total_month_nano,
                     &config.month_cost,
                     config.icon_set,
                     &palette,

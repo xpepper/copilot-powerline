@@ -3,6 +3,7 @@
 //! names a file. One line per refresh: time, hashed session id, the session
 //! counters and the computed idle time. No paths, no prompt content.
 
+use crate::units::NanoAiu;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ pub struct Entry<'a> {
     pub now: u64,
     pub session_id: Option<&'a str>,
     pub total_tokens: u64,
-    pub total_nano_aiu: u64,
+    pub total_nano_aiu: NanoAiu,
     pub idle_seconds: Option<u64>,
 }
 
@@ -68,7 +69,7 @@ mod tests {
             now: 0,
             session_id: Some("secret-session-id"),
             total_tokens: 1_971_130,
-            total_nano_aiu: 623_000_000_000,
+            total_nano_aiu: NanoAiu::new(623_000_000_000),
             idle_seconds: Some(3_240),
         });
 
@@ -89,7 +90,7 @@ mod tests {
             now: 0,
             session_id: None,
             total_tokens: 0,
-            total_nano_aiu: 0,
+            total_nano_aiu: NanoAiu::new(0),
             idle_seconds: None,
         });
 
@@ -105,7 +106,7 @@ mod tests {
             now: 10,
             session_id: Some("s"),
             total_tokens: 1,
-            total_nano_aiu: 2,
+            total_nano_aiu: NanoAiu::new(2),
             idle_seconds: Some(3),
         };
 
@@ -123,7 +124,7 @@ mod tests {
             now: 0,
             session_id: None,
             total_tokens: 0,
-            total_nano_aiu: 0,
+            total_nano_aiu: NanoAiu::new(0),
             idle_seconds: None,
         };
 

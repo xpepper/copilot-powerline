@@ -1,8 +1,9 @@
 //! Rendering shared by the running spend totals, `month_cost` and
 //! `cycle_cost`, so their alert and AIC formatting stay the same.
 
-use super::spend_format::{self, Aic, Usd, aic_to_usd};
+use super::spend_format;
 use crate::theme::Palette;
+use crate::units::{Aic, Usd, aic_to_usd};
 
 /// The display settings both totals' configs carry.
 pub struct SpendTotal<'a> {

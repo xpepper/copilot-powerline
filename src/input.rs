@@ -1,3 +1,4 @@
+use crate::units::NanoAiu;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -41,7 +42,7 @@ pub struct ContextWindow {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct AiUsed {
     #[serde(default)]
-    pub total_nano_aiu: u64,
+    pub total_nano_aiu: NanoAiu,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -110,7 +111,7 @@ mod tests {
         assert_eq!(input.context_window.total_cache_write_tokens, Some(8000));
         assert_eq!(input.context_window.total_reasoning_tokens, Some(3200));
         assert_eq!(input.context_window.total_tokens, Some(62000));
-        assert_eq!(input.ai_used.total_nano_aiu, 500000000000);
+        assert_eq!(input.ai_used.total_nano_aiu, NanoAiu::new(500000000000));
         assert_eq!(
             input.model.as_ref().and_then(|m| m.id.as_deref()),
             Some("claude-3-7-sonnet")
@@ -126,7 +127,7 @@ mod tests {
         let input = CopilotInput::from_json("{}");
         assert_eq!(input.session_id, None);
         assert_eq!(input.context_window.current_context_tokens, None);
-        assert_eq!(input.ai_used.total_nano_aiu, 0);
+        assert_eq!(input.ai_used.total_nano_aiu, NanoAiu::new(0));
         assert!(input.model.is_none());
     }
 
@@ -166,6 +167,6 @@ mod tests {
     fn test_parse_invalid_json_falls_back_to_default() {
         let input = CopilotInput::from_json("invalid json");
         assert_eq!(input.session_id, None);
-        assert_eq!(input.ai_used.total_nano_aiu, 0);
+        assert_eq!(input.ai_used.total_nano_aiu, NanoAiu::new(0));
     }
 }

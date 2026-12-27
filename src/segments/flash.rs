@@ -3,9 +3,10 @@ use crate::config::{FlashConfig, IconSet};
 use crate::flash::{Cause, Flash, Miss};
 use crate::icons::flash_icon;
 use crate::segments::cache_expiry::format_idle;
-use crate::segments::spend_format::{NanoAiu, aic_to_usd, nano_to_aic, usd_to_text};
+use crate::segments::spend_format::usd_to_text;
 use crate::segments::tokens::format_tokens;
 use crate::theme::Palette;
+use crate::units::{aic_to_usd, nano_to_aic};
 
 /// The name that lists this segment in `segments` and `compact_segments`.
 pub const NAME: &str = "flash";
@@ -61,12 +62,9 @@ fn miss_text(miss: &Miss) -> String {
 
 /// The price and the cause, each left out when unknown.
 fn miss_details(miss: &Miss) -> String {
-    let price = miss.nano_aiu.map(|nano| {
-        format!(
-            " · {}",
-            usd_to_text(aic_to_usd(nano_to_aic(NanoAiu::new(nano))), "$", 2)
-        )
-    });
+    let price = miss
+        .nano_aiu
+        .map(|nano| format!(" · {}", usd_to_text(aic_to_usd(nano_to_aic(nano)), "$", 2)));
     let cause = miss.cause.map(|cause| match cause {
         Cause::Compaction => " · compaction".to_string(),
         Cause::ModelSwitch => " · model switch".to_string(),
@@ -80,6 +78,7 @@ fn miss_details(miss: &Miss) -> String {
 mod tests {
     use super::*;
     use crate::segments::names;
+    use crate::units::NanoAiu;
 
     #[test]
     fn test_leaves_out_an_unknown_price() {
@@ -150,7 +149,7 @@ mod tests {
     const MISS: Miss = Miss {
         tokens: 32_000,
         written: true,
-        nano_aiu: Some(8_000_000_000),
+        nano_aiu: Some(NanoAiu::new(8_000_000_000)),
         cause: None,
     };
 
@@ -166,7 +165,7 @@ mod tests {
     /// The text for a miss priced at `nano_aiu`.
     fn priced(nano_aiu: u64) -> Option<String> {
         let miss = Flash::Miss(Miss {
-            nano_aiu: Some(nano_aiu),
+            nano_aiu: Some(NanoAiu::new(nano_aiu)),
             ..MISS
         });
         render(&miss, &FlashConfig::default())

@@ -1,3 +1,4 @@
+use crate::units::NanoAiu;
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,13 +18,13 @@ pub fn open_read_only(db_path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-pub fn get_month_other_sessions_nano(db_path: &Path, session_id: Option<&str>) -> u64 {
+pub fn get_month_other_sessions_nano(db_path: &Path, session_id: Option<&str>) -> NanoAiu {
     if !db_path.exists() {
-        return 0;
+        return NanoAiu::default();
     }
 
     let Ok(conn) = open_read_only(db_path) else {
-        return 0;
+        return NanoAiu::default();
     };
 
     let sess_id = session_id.unwrap_or("");
@@ -35,12 +36,12 @@ pub fn get_month_other_sessions_nano(db_path: &Path, session_id: Option<&str>) -
 
     let mut stmt = match conn.prepare(query) {
         Ok(s) => s,
-        Err(_) => return 0,
+        Err(_) => return NanoAiu::default(),
     };
 
     stmt.query_row([sess_id], |row| row.get::<_, i64>(0))
-        .map(|val| val.max(0) as u64)
-        .unwrap_or(0)
+        .map(|val| NanoAiu::new(val.max(0) as u64))
+        .unwrap_or_default()
 }
 
 /// One `assistant_usage_events` row that has `token_details_json`, as the
@@ -155,7 +156,7 @@ mod tests {
     #[test]
     fn test_non_existent_db_returns_zero() {
         let path = Path::new("/non/existent/path/db.sqlite");
-        assert_eq!(get_month_other_sessions_nano(path, None), 0);
+        assert_eq!(get_month_other_sessions_nano(path, None), NanoAiu::new(0));
     }
 
     #[test]
@@ -200,7 +201,7 @@ mod tests {
         .unwrap();
 
         let total = get_month_other_sessions_nano(&db_file, Some("curr-session"));
-        assert_eq!(total, 300_000_000_000);
+        assert_eq!(total, NanoAiu::new(300_000_000_000));
 
         let _ = std::fs::remove_file(&db_file);
     }

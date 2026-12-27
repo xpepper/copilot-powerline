@@ -1,8 +1,8 @@
 use super::is_listed;
-use super::spend_format::{NanoAiu, Usd, nano_to_aic};
 use super::spend_total::{self, SpendTotal};
 use crate::config::MonthCostConfig;
 use crate::theme::Palette;
+use crate::units::{NanoAiu, nano_to_aic};
 
 /// The name that lists this segment in `segments` and `compact_segments`.
 pub const NAME: &str = "month_cost";
@@ -29,7 +29,7 @@ pub fn render_month_cost_segment(
         currency_symbol: &config.currency_symbol,
         decimal_places: config.decimal_places,
         show_aic: config.show_aic,
-        alert_above_usd: config.alert_above_usd.map(Usd::new),
+        alert_above_usd: config.alert_above_usd,
         alert_icon: &config.alert_icon,
     };
     Some(spend_total::render(icon, aic, &total, palette))
@@ -40,6 +40,7 @@ mod tests {
     use super::*;
     use crate::config::IconSet;
     use crate::segments::names;
+    use crate::units::Usd;
 
     #[test]
     fn test_month_cost_no_aic() {
@@ -168,7 +169,7 @@ mod tests {
 
     fn with_limit(usd: f64) -> MonthCostConfig {
         MonthCostConfig {
-            alert_above_usd: Some(usd),
+            alert_above_usd: Some(Usd::new(usd)),
             ..Default::default()
         }
     }
