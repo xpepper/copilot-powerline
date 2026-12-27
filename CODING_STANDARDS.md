@@ -6,6 +6,8 @@ Judgement calls the reviewer applies to every diff. Mechanical rules live in too
 
 Identifiers, comments and user-facing docs (README, `examples/powerline.toml`, help text) use the terms in [GLOSSARY.md](GLOSSARY.md). A word on a term's _Avoid_ list is a finding, e.g. "open threads" for Unresolved Threads.
 
+A concept made a first-class type belongs to the domain model and has an entry in the glossary, e.g. **Nano AIU** for `NanoAiu`.
+
 ## One setting, one name
 
 A setting that crosses a boundary (config key, hidden worker flag, function parameter) keeps one name and one polarity end to end: `show_unresolved` in config stays `show_unresolved` in the worker and `--show-unresolved` on its command line.

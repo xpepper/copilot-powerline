@@ -1,7 +1,7 @@
 //! Rendering shared by the running spend totals, `month_cost` and
 //! `cycle_cost`, so their alert and AIC formatting stay the same.
 
-use super::spend_format::{self, aic_to_usd};
+use super::spend_format::{self, Aic, Usd, aic_to_usd};
 use crate::theme::Palette;
 
 /// The display settings both totals' configs carry.
@@ -9,13 +9,13 @@ pub struct SpendTotal<'a> {
     pub currency_symbol: &'a str,
     pub decimal_places: usize,
     pub show_aic: bool,
-    pub alert_above_usd: Option<f64>,
+    pub alert_above_usd: Option<Usd>,
     pub alert_icon: &'a str,
 }
 
 /// Renders `aic` AI credits (1 AIC = USD 0.01) as `<icon> $12.34`, flagged
 /// with the alert icon and color once above `alert_above_usd`.
-pub fn render(icon: &str, aic: f64, total: &SpendTotal, palette: &Palette) -> String {
+pub fn render(icon: &str, aic: Aic, total: &SpendTotal, palette: &Palette) -> String {
     let r = palette.reset;
     let d = palette.dim;
     let lbl = palette.label;
@@ -36,7 +36,7 @@ pub fn render(icon: &str, aic: f64, total: &SpendTotal, palette: &Palette) -> St
 
     let mut out = format!("{}{}{} {}{}", lbl, icon, r, limit_icon, cost_str);
 
-    if total.show_aic && aic >= 1.0 {
+    if total.show_aic && aic >= Aic::new(1.0) {
         out.push_str(&format!(" ({}{:.0} AIC{})", d, aic, r));
     }
 

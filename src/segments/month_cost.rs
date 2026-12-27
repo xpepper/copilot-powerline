@@ -1,5 +1,5 @@
 use super::is_listed;
-use super::spend_format::nano_to_aic;
+use super::spend_format::{NanoAiu, Usd, nano_to_aic};
 use super::spend_total::{self, SpendTotal};
 use crate::config::MonthCostConfig;
 use crate::theme::Palette;
@@ -14,7 +14,7 @@ pub fn is_visible(segments: &[String], config: &MonthCostConfig) -> bool {
 }
 
 pub fn render_month_cost_segment(
-    total_month_nano: u64,
+    total_month_nano: NanoAiu,
     config: &MonthCostConfig,
     icon_set: crate::config::IconSet,
     palette: &Palette,
@@ -29,7 +29,7 @@ pub fn render_month_cost_segment(
         currency_symbol: &config.currency_symbol,
         decimal_places: config.decimal_places,
         show_aic: config.show_aic,
-        alert_above_usd: config.alert_above_usd,
+        alert_above_usd: config.alert_above_usd.map(Usd::new),
         alert_icon: &config.alert_icon,
     };
     Some(spend_total::render(icon, aic, &total, palette))
@@ -48,7 +48,8 @@ mod tests {
 
         // 25938000000000 nano aiu = 25938 AIC = $259.38
         let rendered =
-            render_month_cost_segment(25_938_000_000_000, &cfg, IconSet::Plain, &p).unwrap();
+            render_month_cost_segment(NanoAiu::new(25_938_000_000_000), &cfg, IconSet::Plain, &p)
+                .unwrap();
         assert_eq!(rendered, "Month: $259.38");
     }
 
@@ -58,7 +59,8 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         // 400 million nano AIU = $0.004, which shows as $0.00.
-        let rendered = render_month_cost_segment(400_000_000, &cfg, IconSet::Plain, &p).unwrap();
+        let rendered =
+            render_month_cost_segment(NanoAiu::new(400_000_000), &cfg, IconSet::Plain, &p).unwrap();
         assert_eq!(rendered, "Month: <$0.01");
     }
 
@@ -68,7 +70,8 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         let rendered =
-            render_month_cost_segment(25_938_000_000_000, &cfg, IconSet::Emoji, &p).unwrap();
+            render_month_cost_segment(NanoAiu::new(25_938_000_000_000), &cfg, IconSet::Emoji, &p)
+                .unwrap();
         assert_eq!(rendered, "📅 $259.38");
     }
 
@@ -102,7 +105,8 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         let rendered =
-            render_month_cost_segment(25_938_000_000_000, &cfg, IconSet::Plain, &p).unwrap();
+            render_month_cost_segment(NanoAiu::new(25_938_000_000_000), &cfg, IconSet::Plain, &p)
+                .unwrap();
         assert_eq!(rendered, "Month: $259.38 (25938 AIC)");
     }
 
@@ -110,9 +114,13 @@ mod tests {
     fn test_month_cost_at_limit_is_not_flagged() {
         let p = Palette::for_theme("plain");
 
-        let rendered =
-            render_month_cost_segment(25_938_000_000_000, &with_limit(259.38), IconSet::Plain, &p)
-                .unwrap();
+        let rendered = render_month_cost_segment(
+            NanoAiu::new(25_938_000_000_000),
+            &with_limit(259.38),
+            IconSet::Plain,
+            &p,
+        )
+        .unwrap();
         assert_eq!(rendered, "Month: $259.38");
     }
 
@@ -120,9 +128,13 @@ mod tests {
     fn test_month_cost_over_limit_is_flagged() {
         let p = Palette::for_theme("plain");
 
-        let rendered =
-            render_month_cost_segment(25_938_000_000_000, &with_limit(250.0), IconSet::Plain, &p)
-                .unwrap();
+        let rendered = render_month_cost_segment(
+            NanoAiu::new(25_938_000_000_000),
+            &with_limit(250.0),
+            IconSet::Plain,
+            &p,
+        )
+        .unwrap();
         assert_eq!(rendered, "Month: 💸 $259.38");
     }
 
@@ -130,9 +142,13 @@ mod tests {
     fn test_month_cost_over_limit_uses_alert_color() {
         let p = Palette::for_theme("github");
 
-        let rendered =
-            render_month_cost_segment(25_938_000_000_000, &with_limit(250.0), IconSet::Plain, &p)
-                .unwrap();
+        let rendered = render_month_cost_segment(
+            NanoAiu::new(25_938_000_000_000),
+            &with_limit(250.0),
+            IconSet::Plain,
+            &p,
+        )
+        .unwrap();
         assert!(rendered.contains(&format!("{}$259.38{}", p.tokens_alert, p.reset)));
     }
 
@@ -142,7 +158,8 @@ mod tests {
         let p = Palette::for_theme("github");
 
         let rendered =
-            render_month_cost_segment(25_938_000_000_000, &cfg, IconSet::Plain, &p).unwrap();
+            render_month_cost_segment(NanoAiu::new(25_938_000_000_000), &cfg, IconSet::Plain, &p)
+                .unwrap();
         assert!(rendered.contains(&format!("{}$259.38{}", p.spend, p.reset)));
         assert!(!rendered.contains("💸"));
     }

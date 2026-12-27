@@ -1,29 +1,69 @@
-//! Spend helpers shared by the cost segments: the nano AIU to AIC to USD
-//! conversion, the text an amount is shown as, and the `alert_above_usd`
-//! check.
+//! Spend helpers shared by the cost segments: a type for each unit (nano AIU,
+//! AI Credits and USD), the conversions between them, the text an amount is
+//! shown as, and the `alert_above_usd` check.
+//!
+//! Each type keeps its number private, so a value changes unit only through
+//! these conversions.
 
 /// 1 AIC (AI credit) = 1e9 nano AIU.
 const NANO_AIU_PER_AIC: f64 = 1e9;
 /// List price of one AIC, in USD.
 const USD_PER_AIC: f64 = 0.01;
 
-/// AI credits for a count of nano AIU.
-pub fn nano_to_aic(nano_aiu: u64) -> f64 {
-    nano_aiu as f64 / NANO_AIU_PER_AIC
+/// A count of nano AIU, the unit Copilot reports usage in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NanoAiu(u64);
+
+impl NanoAiu {
+    /// Wraps a raw count of nano AIU.
+    pub fn new(count: u64) -> Self {
+        Self(count)
+    }
 }
 
-/// USD list price of `aic` AI credits. Callers convert nano AIU to AIC first,
-/// then to USD, so float results stay identical to what the segments showed
-/// before this was shared.
-pub fn aic_to_usd(aic: f64) -> f64 {
-    aic * USD_PER_AIC
+/// An amount of AI Credits.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Aic(f64);
+
+impl Aic {
+    /// Wraps a number that is already in AI Credits.
+    pub fn new(credits: f64) -> Self {
+        Self(credits)
+    }
+}
+
+impl std::fmt::Display for Aic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+/// An amount of US dollars at list price.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Usd(f64);
+
+impl Usd {
+    /// Wraps a number that is already in US dollars.
+    pub fn new(dollars: f64) -> Self {
+        Self(dollars)
+    }
+}
+
+/// AI credits for a count of nano AIU.
+pub fn nano_to_aic(NanoAiu(nano_aiu): NanoAiu) -> Aic {
+    Aic(nano_aiu as f64 / NANO_AIU_PER_AIC)
+}
+
+/// USD list price of `aic` AI credits.
+pub fn aic_to_usd(Aic(aic): Aic) -> Usd {
+    Usd(aic * USD_PER_AIC)
 }
 
 /// `usd` as text: `currency_symbol`, then the amount with `decimal_places`
 /// decimals, e.g. `$12.30`. An amount above zero that would show only zeros
 /// reads as less than the smallest step shown, `<$0.01`, so money that was
 /// spent never reads as `$0.00`.
-pub fn usd_to_text(usd: f64, currency_symbol: &str, decimal_places: usize) -> String {
+pub fn usd_to_text(Usd(usd): Usd, currency_symbol: &str, decimal_places: usize) -> String {
     let amount = format!("{usd:.decimal_places$}");
     // Judged on the text, which is what is shown: how Rust rounds an exact
     // tie, such as $0.50 with no decimals, differs from `f64::round`.
@@ -39,10 +79,10 @@ pub fn usd_to_text(usd: f64, currency_symbol: &str, decimal_places: usize) -> St
 /// shown with, so the alert never contradicts the number on screen and float
 /// noise (0.57 computing to 0.5700000000000001) cannot trip it. No limit set
 /// means never.
-pub fn exceeds(usd: f64, decimal_places: usize, limit: Option<f64>) -> bool {
+pub fn exceeds(Usd(usd): Usd, decimal_places: usize, limit: Option<Usd>) -> bool {
     let scale = 10f64.powi(decimal_places as i32);
     let shown_usd = (usd * scale).round() / scale;
-    limit.is_some_and(|limit| shown_usd > limit)
+    limit.is_some_and(|Usd(limit)| shown_usd > limit)
 }
 
 #[cfg(test)]
@@ -51,15 +91,15 @@ mod tests {
 
     #[test]
     fn test_nano_to_aic() {
-        assert_eq!(nano_to_aic(0), 0.0);
-        assert_eq!(nano_to_aic(1_000_000_000), 1.0);
-        assert_eq!(nano_to_aic(57_000_000_000), 57.0);
+        assert_eq!(nano_to_aic(NanoAiu(0)), Aic(0.0));
+        assert_eq!(nano_to_aic(NanoAiu(1_000_000_000)), Aic(1.0));
+        assert_eq!(nano_to_aic(NanoAiu(57_000_000_000)), Aic(57.0));
     }
 
     #[test]
     fn test_aic_to_usd() {
-        assert_eq!(aic_to_usd(0.0), 0.0);
-        assert_eq!(aic_to_usd(100.0), 1.0);
+        assert_eq!(aic_to_usd(Aic(0.0)), Usd(0.0));
+        assert_eq!(aic_to_usd(Aic(100.0)), Usd(1.0));
     }
 
     #[test]
@@ -75,67 +115,67 @@ mod tests {
     #[test]
     fn test_conversion_keeps_float_operation_order() {
         // `exceeds` relies on this: 57 AIC computes to $0.5700000000000001.
-        let usd = aic_to_usd(nano_to_aic(57_000_000_000));
-        assert_eq!(usd, 0.5700000000000001);
+        let usd = aic_to_usd(nano_to_aic(NanoAiu(57_000_000_000)));
+        assert_eq!(usd, Usd(0.5700000000000001));
     }
 
     #[test]
     fn test_usd_to_text() {
-        assert_eq!(usd_to_text(12.3, "$", 2), "$12.30");
-        assert_eq!(usd_to_text(15649.0, "$", 0), "$15649");
-        assert_eq!(usd_to_text(12.3, "€", 2), "€12.30");
+        assert_eq!(usd_to_text(Usd(12.3), "$", 2), "$12.30");
+        assert_eq!(usd_to_text(Usd(15649.0), "$", 0), "$15649");
+        assert_eq!(usd_to_text(Usd(12.3), "€", 2), "€12.30");
     }
 
     #[test]
     fn test_spend_below_the_smallest_step_reads_as_less_than_it() {
         // $0.004 shows as $0.00.
-        assert_eq!(usd_to_text(0.004, "$", 2), "<$0.01");
-        assert_eq!(usd_to_text(0.0004, "$", 3), "<$0.001");
+        assert_eq!(usd_to_text(Usd(0.004), "$", 2), "<$0.01");
+        assert_eq!(usd_to_text(Usd(0.0004), "$", 3), "<$0.001");
         // With no decimals, $0.40 shows as $0.
-        assert_eq!(usd_to_text(0.4, "$", 0), "<$1");
-        assert_eq!(usd_to_text(0.004, "€", 2), "<€0.01");
+        assert_eq!(usd_to_text(Usd(0.4), "$", 0), "<$1");
+        assert_eq!(usd_to_text(Usd(0.004), "€", 2), "<€0.01");
     }
 
     #[test]
     fn test_spend_at_least_the_smallest_step_is_shown() {
         // $0.0099 rounds up to a cent.
-        assert_eq!(usd_to_text(0.0099, "$", 2), "$0.01");
-        assert_eq!(usd_to_text(0.01, "$", 2), "$0.01");
-        assert_eq!(usd_to_text(0.6, "$", 0), "$1");
+        assert_eq!(usd_to_text(Usd(0.0099), "$", 2), "$0.01");
+        assert_eq!(usd_to_text(Usd(0.01), "$", 2), "$0.01");
+        assert_eq!(usd_to_text(Usd(0.6), "$", 0), "$1");
     }
 
     #[test]
     fn test_nothing_spent_is_zero() {
-        assert_eq!(usd_to_text(0.0, "$", 2), "$0.00");
-        assert_eq!(usd_to_text(0.0, "$", 0), "$0");
+        assert_eq!(usd_to_text(Usd(0.0), "$", 2), "$0.00");
+        assert_eq!(usd_to_text(Usd(0.0), "$", 0), "$0");
     }
 
     #[test]
     fn test_what_would_be_shown_decides() {
         // An exact tie rounds to the even digit, so $0.50 shows as $0 and
         // reads as less than $1. $0.005 shows as $0.01, so it does not.
-        assert_eq!(usd_to_text(0.5, "$", 0), "<$1");
-        assert_eq!(usd_to_text(0.005, "$", 2), "$0.01");
+        assert_eq!(usd_to_text(Usd(0.5), "$", 0), "<$1");
+        assert_eq!(usd_to_text(Usd(0.005), "$", 2), "$0.01");
     }
 
     #[test]
     fn test_no_limit_never_exceeds() {
-        assert!(!exceeds(1_000_000.0, 2, None));
+        assert!(!exceeds(Usd(1_000_000.0), 2, None));
     }
 
     #[test]
     fn test_strictly_above_limit_exceeds() {
-        assert!(!exceeds(5.0, 2, Some(5.0)));
-        assert!(exceeds(5.01, 2, Some(5.0)));
+        assert!(!exceeds(Usd(5.0), 2, Some(Usd(5.0))));
+        assert!(exceeds(Usd(5.01), 2, Some(Usd(5.0))));
     }
 
     #[test]
     fn test_compares_at_shown_precision() {
         // 57 AIC computes to $0.5700000000000001.
-        assert!(!exceeds(aic_to_usd(57.0), 2, Some(0.57)));
+        assert!(!exceeds(aic_to_usd(Aic(57.0)), 2, Some(Usd(0.57))));
         // $5.004 is shown as $5.00.
-        assert!(!exceeds(5.004, 2, Some(5.0)));
+        assert!(!exceeds(Usd(5.004), 2, Some(Usd(5.0))));
         // With no decimals, $5.40 is shown as $5.
-        assert!(!exceeds(5.4, 0, Some(5.0)));
+        assert!(!exceeds(Usd(5.4), 0, Some(Usd(5.0))));
     }
 }
