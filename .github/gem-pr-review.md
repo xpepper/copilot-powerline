@@ -21,5 +21,5 @@ A Rust status-line tool for GitHub Copilot CLI. Every refresh is a fresh process
 
 ## Conventions
 
-- A new segment follows the steps in [`docs/adding-a-segment.md`](../docs/adding-a-segment.md): a file in `src/segments/`, registered in `mod.rs`, a config struct with defaults, wired into the `main.rs` match.
+- A new segment follows the steps in [`docs/adding-a-segment.md`](../docs/adding-a-segment.md): a file in `src/segments/`, registered in `mod.rs`, listed in `known.rs`, a config struct with defaults, wired into the `main.rs` match.
 - Behaviour changes come with a test that failed first.
