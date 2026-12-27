@@ -375,7 +375,7 @@ On the display side, `render_pr_segment` in [`src/segments/pr.rs`](src/segments/
 
 ## 11. Rendering the line
 
-After gathering data (and writing the optional payload log from section 12), `main` walks the active Segment names in config order and calls each pure `render_*_segment` function. A Segment that returns `None` is omitted, and unknown Segment names are ignored so a config typo cannot break the status line. After `render_segments` joins the visible Segments and prints one line, `main` calls `state::prune_if_due`.
+After gathering data (and writing the optional payload log from section 12), `main` walks the active Segment names in config order and calls each pure `render_*_segment` function. A Segment that returns `None` is omitted, and unknown Segment names are ignored so a config typo cannot break the status line (`doctor` lists them; see section 14). After `render_segments` joins the visible Segments and prints one line, `main` calls `state::prune_if_due`.
 
 [`src/segments/tokens.rs`](src/segments/tokens.rs) (`format_tokens` and `render_tokens_segment`) shows the typical renderer signature: data, the Segment's own config struct, the Icon Set, and the Theme palette. It formats token counts compactly (`1.2k`, `120k`, `1.5M`) and switches to the alert colour and icon above `alert_threshold`.
 
@@ -507,7 +507,7 @@ Step 2 read the 50k prefix that Step 1 wrote; Step 3, after a 38-minute Step Gap
 
 Because the Refresh path hides errors to avoid blanking the status line, [`src/doctor.rs`](src/doctor.rs) (`doctor::run`) gives users an explicit way to inspect their setup. It runs outside the Refresh path, prints one `ok`, `warning`, or `problem` line for each of four checks, and exits with status `1` if any check finds a `problem` (or `0` otherwise):
 
-- **Config** (`check_config`): parses `~/.copilot/powerline.toml` (or `--config`) through `Config::load_from_file`. A missing default file is `ok` (built-in defaults apply); an unreadable or malformed file is a `problem` that reports the error and line number.
+- **Config** (`check_config`): parses `~/.copilot/powerline.toml` (or `--config`) through `Config::load_from_file`. A missing default file is `ok` (built-in defaults apply); an unreadable or malformed file is a `problem` that reports the error and line number. In a file that loads, a name in `segments` or `compact_segments` that is not in `NAMES` ([`src/segments/known.rs`](src/segments/known.rs)) is a `warning` that lists each such name once.
 - **Copilot CLI** (`check_settings`): reads `~/.copilot/settings.json` and checks both `statusLine.command` and `statusLine.refreshInterval`. To verify the command without executing it, `check_command` resolves direct invocations with `shlex` and parses their flags through `Cli::try_parse_from` and `Cli::renders_status_line`. Commands that rely on shell syntax get a `warning` rather than a false `problem`, and an unset `refreshInterval` gets a `warning`.
 - **Database** (`check_database`): opens `~/.copilot/session-store.db` via `db::open_read_only` and queries `PRAGMA schema_version` to confirm that the file is a readable SQLite database without depending on Copilot's table layout.
 - **`gh`** (`check_gh`): if `gh` is on `PATH`, runs `gh api user --silent` with `GH_PROMPT_DISABLED=1` under `worker::WORKER_TIMEOUT` to verify authentication for `pr` and `cycle_cost`. If `gh` is absent, it emits a `warning`.

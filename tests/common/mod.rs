@@ -171,6 +171,21 @@ impl Sandbox {
 
     /// Like `refresh`, with extra environment variables set on the child.
     pub fn refresh_with_env(&self, payload: &str, args: &[&str], envs: &[(&str, &Path)]) -> String {
+        let output = self.refresh_output(payload, args, envs);
+        assert!(
+            output.status.success(),
+            "refresh failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim_end()
+            .to_string()
+    }
+
+    /// Runs one refresh and returns the whole output, so a test can check the
+    /// exit status and stderr as well as stdout.
+    pub fn refresh_output(&self, payload: &str, args: &[&str], envs: &[(&str, &Path)]) -> Output {
         let mut child = self
             .command(args, envs)
             .stdin(Stdio::piped())
@@ -184,16 +199,7 @@ impl Sandbox {
             .unwrap()
             .write_all(payload.as_bytes())
             .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "refresh failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .trim_end()
-            .to_string()
+        child.wait_with_output().unwrap()
     }
 
     /// Runs the binary with `args` and no stdin, returning the whole output so

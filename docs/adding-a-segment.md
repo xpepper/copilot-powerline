@@ -9,6 +9,7 @@ When adding a new segment (e.g., `git`, `model`, `duration`):
      - Comprehensive unit tests covering edge cases.
 2. **Update Module Exports**:
    - Register the module in `src/segments/mod.rs`.
+   - Add its `NAME` constant to `NAMES` in `src/segments/known.rs`, so `doctor` does not report it as unknown.
 3. **Add Segment Configuration**:
    - In `src/config.rs`, add the segment's configuration struct and include it in `Config`.
    - Add sensible defaults so existing user configs continue working without schema errors.
