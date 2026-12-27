@@ -5,7 +5,9 @@
 # not be computed, every check runs.
 #
 # This assumes that nothing in scripts/ affects the Rust build or the Rust
-# tests. If a script ever does, narrow the scripts/ pattern.
+# tests. If a script ever does, narrow the scripts/ pattern. Scripts that the
+# skipped jobs run, such as check-tangles, get no exception: their own shell
+# tests still run.
 set -euo pipefail
 
 found=0

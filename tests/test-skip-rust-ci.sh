@@ -21,6 +21,8 @@ assert_runs_rust() {
 assert_skips_rust $'README.md\n'
 assert_skips_rust $'AGENTS.md\ndocs/agents/domain.md\n'
 assert_skips_rust 'CONTRIBUTING.md'
+# Markdown is safe at any depth, even where other nested files are not.
+assert_skips_rust $'tests/fixtures/notes.md\n'
 
 assert_skips_rust $'scripts/release.sh\n'
 assert_skips_rust $'scripts/check\n'
@@ -39,7 +41,8 @@ assert_runs_rust $'examples/powerline.toml\n'
 assert_runs_rust $'Cargo.toml\n'
 assert_runs_rust $'Cargo.lock\n'
 
-# Only files directly under scripts/ and tests/ are safe to skip.
+# Other files are safe only directly under scripts/, or directly under tests/
+# with a .sh extension.
 assert_runs_rust $'scripts/sub/file\n'
 assert_runs_rust $'scripts/sub/file.sh\n'
 assert_runs_rust $'tests/repo_rules.rs\n'
@@ -47,6 +50,7 @@ assert_runs_rust $'tests/common/mod.rs\n'
 assert_runs_rust $'tests/common/helpers.sh\n'
 assert_runs_rust $'tests/fixtures/copilot-user-budget.json\n'
 assert_runs_rust $'src/scripts/file\n'
+assert_runs_rust $'src/tests/file.sh\n'
 assert_runs_rust $'file.sh\n'
 
 # One unsafe path is enough to run the Rust jobs, wherever it is in the list.
