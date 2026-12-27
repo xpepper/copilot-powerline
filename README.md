@@ -238,6 +238,8 @@ segments = [
 
 Each segment also has its own section (`[tokens]`, `[session_cost]`, `[cache_expiry]`, ...) for options such as alert thresholds, spend limits, decimal places, and cache lifetimes. [`examples/powerline.toml`](examples/powerline.toml) is a complete, annotated real-world setup that lists every option with its default; a test keeps it in sync with the options the binary reads.
 
+The spend segments show at most 11 decimals, the value of one nano AIU: a larger `decimal_places` counts as 11.
+
 If `powerline.toml` cannot be read or parsed (for example a value of the wrong type), the whole file is ignored and the built-in defaults are used, with no warning. If the status line looks like defaults, check the file against [`examples/powerline.toml`](examples/powerline.toml).
 
 Every segment section also accepts `prefix`, which replaces the segment's icon or text label in any icon set (for example `prefix = "Ctx:"` under `[tokens]`).

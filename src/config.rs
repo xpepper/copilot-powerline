@@ -1,4 +1,4 @@
-use crate::units::Usd;
+use crate::units::{DecimalPlaces, Usd};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -214,7 +214,7 @@ pub struct CostConfig {
     #[serde(default)]
     pub show_aic: bool,
     #[serde(default = "default_decimals")]
-    pub decimal_places: usize,
+    pub decimal_places: DecimalPlaces,
     /// Flag the session cost when the latest step cost much more per token
     /// than the session average (expensive routing, cache misses). Opt-in
     /// until the thresholds are tuned on real sessions.
@@ -243,7 +243,7 @@ impl Default for CostConfig {
             prefix: None,
             currency_symbol: default_currency(),
             show_aic: false,
-            decimal_places: 2,
+            decimal_places: default_decimals(),
             spike_alert: false,
             spike_ratio: default_spike_ratio(),
             spike_min_usd: default_spike_min_usd(),
@@ -274,8 +274,8 @@ fn default_currency() -> String {
     "$".to_string()
 }
 
-fn default_decimals() -> usize {
-    2
+fn default_decimals() -> DecimalPlaces {
+    DecimalPlaces::new(2)
 }
 
 fn default_true() -> bool {
@@ -292,7 +292,7 @@ pub struct MonthCostConfig {
     #[serde(default)]
     pub show_aic: bool,
     #[serde(default = "default_decimals")]
-    pub decimal_places: usize,
+    pub decimal_places: DecimalPlaces,
     pub db_path: Option<PathBuf>,
     /// Flag the month-to-date cost once it goes strictly above this many
     /// USD. Unset by default: there is no sensible budget to guess.
@@ -309,7 +309,7 @@ impl Default for MonthCostConfig {
             prefix: None,
             currency_symbol: default_currency(),
             show_aic: false,
-            decimal_places: 2,
+            decimal_places: default_decimals(),
             db_path: None,
             alert_above_usd: None,
             alert_icon: default_spend_alert_icon(),
@@ -335,7 +335,7 @@ pub struct CycleCostConfig {
     #[serde(default)]
     pub show_aic: bool,
     #[serde(default = "default_decimals")]
-    pub decimal_places: usize,
+    pub decimal_places: DecimalPlaces,
     /// Flag the cycle cost once it goes strictly above this many USD.
     /// Unset by default: there is no sensible budget to guess.
     #[serde(default)]
@@ -359,7 +359,7 @@ impl Default for CycleCostConfig {
             prefix: None,
             currency_symbol: default_currency(),
             show_aic: false,
-            decimal_places: 2,
+            decimal_places: default_decimals(),
             alert_above_usd: None,
             alert_icon: default_spend_alert_icon(),
             cache_ttl_seconds: default_cycle_cache_ttl(),

@@ -1,12 +1,13 @@
-//! The units spend comes in (nano AIU, AI Credits and USD) and the
-//! conversions between them. A value gets its type where it is read: from the
-//! stdin payload, the config, Copilot's database and Event Log, and GitHub.
-//! The Cache Cost Report is the exception: it works in bare numbers.
+//! The units spend comes in (nano AIU, AI Credits and USD), the conversions
+//! between them, and the Decimal Places an amount is shown with. A value gets
+//! its type where it is read: from the stdin payload, the config, Copilot's
+//! database and Event Log, and GitHub. The Cache Cost Report is the
+//! exception: it works in bare numbers.
 //!
 //! Each type keeps its number private, so a value changes unit only through
 //! these conversions. In a cache or config file it is the bare number.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// 1 AI Credit = 1e9 nano AIU.
 const NANO_AIU_PER_AIC: f64 = 1e9;
@@ -88,8 +89,8 @@ impl Usd {
     }
 
     /// This amount rounded to `decimal_places` decimals.
-    pub fn rounded(self, decimal_places: usize) -> Self {
-        let scale = 10f64.powi(decimal_places as i32);
+    pub fn rounded(self, decimal_places: DecimalPlaces) -> Self {
+        let scale = 10f64.powi(decimal_places.get() as i32);
         Self((self.0 * scale).round() / scale)
     }
 }
@@ -97,6 +98,34 @@ impl Usd {
 impl std::fmt::Display for Usd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+/// How many decimals a spend amount is shown with, at most
+/// [`DecimalPlaces::MAX`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct DecimalPlaces(usize);
+
+impl DecimalPlaces {
+    /// One nano AIU, the unit Copilot reports usage in, is $0.00000000001.
+    /// More decimals than this are noise in any spend amount.
+    pub const MAX: usize = 11;
+
+    /// `places` decimals, or [`DecimalPlaces::MAX`] when that is fewer.
+    pub fn new(places: usize) -> Self {
+        Self(places.min(Self::MAX))
+    }
+
+    /// The number of decimals.
+    pub fn get(self) -> usize {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for DecimalPlaces {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        usize::deserialize(deserializer).map(Self::new)
     }
 }
 
@@ -140,6 +169,22 @@ mod tests {
         let usd = aic_to_usd(nano_to_aic(NanoAiu(57_000_000_000)));
         assert_eq!(usd, Usd(0.5700000000000001));
         assert_eq!(nano_to_usd(NanoAiu(57_000_000_000)), Usd(0.57));
+    }
+
+    #[test]
+    fn test_decimal_places_stop_at_the_limit() {
+        for (asked, kept) in [(0, 0), (2, 2), (11, 11), (12, 11), (usize::MAX, 11)] {
+            assert_eq!(DecimalPlaces::new(asked).get(), kept, "{asked} asked");
+        }
+    }
+
+    #[test]
+    fn test_decimal_places_are_read_and_written_as_a_bare_number() {
+        let read = |text| serde_json::from_str::<DecimalPlaces>(text).unwrap();
+
+        assert_eq!(read("3").get(), 3);
+        assert_eq!(read("65536").get(), 11);
+        assert_eq!(serde_json::to_string(&DecimalPlaces::new(3)).unwrap(), "3");
     }
 
     #[test]

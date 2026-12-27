@@ -71,7 +71,7 @@ mod tests {
     use super::*;
     use crate::config::IconSet;
     use crate::segments::names;
-    use crate::units::Usd;
+    use crate::units::{DecimalPlaces, Usd};
 
     #[test]
     fn test_zero_spend_no_aic() {
@@ -161,7 +161,7 @@ mod tests {
     fn test_spend_below_the_smallest_step_follows_the_decimals_and_the_symbol() {
         let p = Palette::for_theme("plain");
         let config_with = |decimal_places: usize, currency_symbol: &str| CostConfig {
-            decimal_places,
+            decimal_places: DecimalPlaces::new(decimal_places),
             currency_symbol: currency_symbol.to_string(),
             ..Default::default()
         };
