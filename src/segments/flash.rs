@@ -6,7 +6,7 @@ use crate::segments::cache_expiry::format_idle;
 use crate::segments::spend_format::usd_to_text;
 use crate::segments::tokens::format_tokens;
 use crate::theme::Palette;
-use crate::units::{aic_to_usd, nano_to_aic};
+use crate::units::{DecimalPlaces, aic_to_usd, nano_to_aic};
 
 /// The name that lists this segment in `segments` and `compact_segments`.
 pub const NAME: &str = "flash";
@@ -62,9 +62,10 @@ fn miss_text(miss: &Miss) -> String {
 
 /// The price and the cause, each left out when unknown.
 fn miss_details(miss: &Miss) -> String {
-    let price = miss
-        .nano_aiu
-        .map(|nano| format!(" · {}", usd_to_text(aic_to_usd(nano_to_aic(nano)), "$", 2)));
+    let price = miss.nano_aiu.map(|nano| {
+        let usd = aic_to_usd(nano_to_aic(nano));
+        format!(" · {}", usd_to_text(usd, "$", DecimalPlaces::new(2)))
+    });
     let cause = miss.cause.map(|cause| match cause {
         Cause::Compaction => " · compaction".to_string(),
         Cause::ModelSwitch => " · model switch".to_string(),

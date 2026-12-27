@@ -3,12 +3,12 @@
 
 use super::spend_format;
 use crate::theme::Palette;
-use crate::units::{Aic, Usd, aic_to_usd};
+use crate::units::{Aic, DecimalPlaces, Usd, aic_to_usd};
 
 /// The display settings both totals' configs carry.
 pub struct SpendTotal<'a> {
     pub currency_symbol: &'a str,
-    pub decimal_places: usize,
+    pub decimal_places: DecimalPlaces,
     pub show_aic: bool,
     pub alert_above_usd: Option<Usd>,
     pub alert_icon: &'a str,

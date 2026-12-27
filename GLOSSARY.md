@@ -127,6 +127,9 @@ _Avoid_: Billing month, period
 GitHub's own count of the AI Credits used in the current Cycle, across every Copilot surface (IDE, github.com, CLI), not just this CLI. It covers the same period as Month Spend but is recorded by GitHub, so it can briefly trail Month Spend after a Step; otherwise the two differ by the usage on other surfaces.
 _Avoid_: Cycle cost, cycle usage, GitHub usage
 
+**Decimal Places**:
+How many decimals a spend amount is shown with, from 0 to 11. One **Nano AIU** is worth USD 0.00000000001, so a larger setting counts as 11.
+
 **Spend Alert**:
 The flag raised when Session, Month or Cycle Spend goes above a limit the user set.
 _Avoid_: Budget warning, limit alert
