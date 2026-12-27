@@ -2,7 +2,7 @@
 //! recorded with it, and tells which Steps are Prefix Losses.
 
 use crate::db::UsageRow;
-use crate::spend::NANO_AIU_PER_USD;
+use crate::units::NANO_AIU_PER_USD;
 use crate::utc;
 use serde::Deserialize;
 use std::collections::HashMap;

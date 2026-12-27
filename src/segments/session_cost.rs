@@ -1,7 +1,8 @@
 use super::is_listed;
-use super::spend_format::{self, Aic, NanoAiu, Usd, aic_to_usd, nano_to_aic};
+use super::spend_format;
 use crate::config::CostConfig;
 use crate::theme::Palette;
+use crate::units::{Aic, NanoAiu, aic_to_usd, nano_to_aic};
 
 /// The name that lists this segment in `segments` and `compact_segments`.
 pub const NAME: &str = "session_cost";
@@ -29,11 +30,7 @@ pub fn render_session_cost_segment(
 
     let aic = nano_to_aic(total_nano_aiu);
     let usd = aic_to_usd(aic);
-    let over_limit = spend_format::exceeds(
-        usd,
-        config.decimal_places,
-        config.alert_above_usd.map(Usd::new),
-    );
+    let over_limit = spend_format::exceeds(usd, config.decimal_places, config.alert_above_usd);
     let limit_icon = if over_limit {
         config.alert_icon.as_str()
     } else {
@@ -74,6 +71,7 @@ mod tests {
     use super::*;
     use crate::config::IconSet;
     use crate::segments::names;
+    use crate::units::Usd;
 
     #[test]
     fn test_zero_spend_no_aic() {
@@ -370,7 +368,7 @@ mod tests {
 
     fn with_limit(usd: f64) -> CostConfig {
         CostConfig {
-            alert_above_usd: Some(usd),
+            alert_above_usd: Some(Usd::new(usd)),
             ..Default::default()
         }
     }

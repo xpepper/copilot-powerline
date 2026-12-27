@@ -3,6 +3,7 @@
 //! a compaction.
 
 use crate::events::{Compaction, MainEvent, RecentEvents, Step};
+use crate::units::NanoAiu;
 
 /// When a Step counts, and how long an event stays on screen.
 #[derive(Debug, Clone, Copy)]
@@ -25,7 +26,7 @@ pub struct Miss {
     pub tokens: u64,
     /// Whether the Step wrote any tokens to the cache. Some models never do.
     pub written: bool,
-    pub nano_aiu: Option<u64>,
+    pub nano_aiu: Option<NanoAiu>,
     pub cause: Option<Cause>,
 }
 
@@ -84,8 +85,8 @@ pub fn current(recent: &RecentEvents, now: u64, rule: Rule) -> Option<Flash> {
 }
 
 /// How misses compare: by price, then by size.
-fn rank(miss: &Miss) -> (u64, u64) {
-    (miss.nano_aiu.unwrap_or(0), miss.tokens)
+fn rank(miss: &Miss) -> (NanoAiu, u64) {
+    (miss.nano_aiu.unwrap_or_default(), miss.tokens)
 }
 
 fn miss_of(step: &Step, previous: Option<&Step>, compacted: bool, min_tokens: u64) -> Option<Miss> {
@@ -313,7 +314,7 @@ mod tests {
             cache_expires_ms: Some((NOW - ago + 300) * 1_000),
             tool_tokens: 12_000,
             available_tools: Some(69),
-            uncached_nano_aiu: Some(nano_aiu),
+            uncached_nano_aiu: Some(NanoAiu::new(nano_aiu)),
         }
     }
 

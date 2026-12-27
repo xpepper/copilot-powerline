@@ -6,6 +6,7 @@
 //! reads a disk cache, and a stale cache triggers a throttled, detached
 //! refresh (this binary re-invoked with `--fetch-cycle-usage`).
 
+use crate::units::Aic;
 use crate::utc;
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
@@ -15,7 +16,7 @@ use std::process::Command;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CycleUsage {
     /// AI credits used so far this cycle (1 credit = USD 0.01).
-    pub credits: f64,
+    pub credits: Aic,
     /// When the cycle ends and the counter resets, in Unix seconds (UTC).
     pub resets_at: u64,
 }
@@ -135,12 +136,12 @@ impl PremiumSnapshot {
     /// With no per-user budget (`unlimited`), `credits_used` is the cycle
     /// total; with one, the used part of the budget is `entitlement -
     /// quota_remaining`, as VS Code computes it.
-    fn credits(&self) -> Option<f64> {
+    fn credits(&self) -> Option<Aic> {
         match self.unlimited? {
-            true => self.credits_used,
+            true => self.credits_used.map(Aic::new),
             false => {
                 let entitlement = self.entitlement.filter(|e| *e > 0.0)?;
-                Some((entitlement - self.quota_remaining?).max(0.0))
+                Some(Aic::new((entitlement - self.quota_remaining?).max(0.0)))
             }
         }
     }
@@ -170,7 +171,7 @@ mod tests {
         assert_eq!(
             parse_user_response(UNLIMITED),
             Some(CycleUsage {
-                credits: 15649.0,
+                credits: Aic::new(15649.0),
                 resets_at: 1_793_491_200, // 2026-11-01T00:00:00Z
             })
         );
@@ -190,13 +191,13 @@ mod tests {
     fn test_per_user_budget_counts_entitlement_minus_remaining() {
         // The fixture's credits_used (99999) must be ignored.
         let usage = parse_user_response(BUDGET).unwrap();
-        assert_eq!(usage.credits, 2000.0);
+        assert_eq!(usage.credits, Aic::new(2000.0));
     }
 
     #[test]
     fn test_per_user_budget_never_goes_negative() {
         let json = edited(BUDGET, |v| premium(v)["quota_remaining"] = 3500.into());
-        assert_eq!(parse_user_response(&json).unwrap().credits, 0.0);
+        assert_eq!(parse_user_response(&json).unwrap().credits, Aic::new(0.0));
     }
 
     #[test]
@@ -337,7 +338,7 @@ mod tests {
         let previous = CacheEntry {
             timestamp: NOW - TTL,
             usage: Some(CycleUsage {
-                credits: 1.0,
+                credits: Aic::new(1.0),
                 resets_at: 1_793_491_200,
             }),
         };
@@ -366,7 +367,7 @@ mod tests {
 
     fn usage() -> CycleUsage {
         CycleUsage {
-            credits: 15649.0,
+            credits: Aic::new(15649.0),
             resets_at: 1_793_491_200,
         }
     }
