@@ -1,4 +1,5 @@
 use super::is_listed;
+use super::spend_format::{Aic, Usd};
 use super::spend_total::{self, SpendTotal};
 use crate::config::CycleCostConfig;
 use crate::cycle_usage::CycleUsage;
@@ -23,13 +24,13 @@ pub fn render_cycle_cost_segment(
     if !config.enabled {
         return None;
     }
-    let aic = usage?.credits;
+    let aic = Aic(usage?.credits);
     let icon = crate::icons::cycle_icon(icon_set, config.prefix.as_deref());
     let total = SpendTotal {
         currency_symbol: &config.currency_symbol,
         decimal_places: config.decimal_places,
         show_aic: config.show_aic,
-        alert_above_usd: config.alert_above_usd,
+        alert_above_usd: config.alert_above_usd.map(Usd),
         alert_icon: &config.alert_icon,
     };
     Some(spend_total::render(icon, aic, &total, palette))
