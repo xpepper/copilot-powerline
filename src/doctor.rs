@@ -370,16 +370,16 @@ mod tests {
 
     #[test]
     fn config_reports_the_file_read_or_the_parse_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("powerline.toml");
-
-        fs::write(&path, "style = 'plain'").unwrap();
-        let check = check_config(Some(&path));
-        assert_check(&check, Status::Ok, "powerline.toml");
-
-        fs::write(&path, "segments = [").unwrap();
-        let check = check_config(Some(&path));
-        assert_check(&check, Status::Problem, "unclosed array");
+        assert_check(
+            &check_config_holding("style = 'plain'"),
+            Status::Ok,
+            "powerline.toml",
+        );
+        assert_check(
+            &check_config_holding("segments = ["),
+            Status::Problem,
+            "unclosed array",
+        );
     }
 
     #[test]
@@ -540,10 +540,12 @@ mod tests {
             "#,
         );
 
-        assert_check(
-            &check,
-            Status::Warning,
-            r#"ignoring unknown segment names: "session_cots", "modle""#,
+        let expected = r#"ignoring unknown segment names: "session_cots", "modle""#;
+        assert_check(&check, Status::Warning, "read ");
+        assert!(
+            check.message.ends_with(expected),
+            "expected {:?} to end with {expected:?}",
+            check.message
         );
     }
 
