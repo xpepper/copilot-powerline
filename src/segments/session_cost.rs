@@ -1,5 +1,5 @@
 use super::is_listed;
-use super::spend_format::{self, NanoAiu, Usd, aic_to_usd, nano_to_aic};
+use super::spend_format::{self, Aic, NanoAiu, Usd, aic_to_usd, nano_to_aic};
 use crate::config::CostConfig;
 use crate::theme::Palette;
 
@@ -29,8 +29,11 @@ pub fn render_session_cost_segment(
 
     let aic = nano_to_aic(total_nano_aiu);
     let usd = aic_to_usd(aic);
-    let over_limit =
-        spend_format::exceeds(usd, config.decimal_places, config.alert_above_usd.map(Usd));
+    let over_limit = spend_format::exceeds(
+        usd,
+        config.decimal_places,
+        config.alert_above_usd.map(Usd::new),
+    );
     let limit_icon = if over_limit {
         config.alert_icon.as_str()
     } else {
@@ -59,8 +62,8 @@ pub fn render_session_cost_segment(
         lbl, icon, r, limit_icon, spike_icon, cost_str
     );
 
-    if config.show_aic && aic.0 >= 0.1 {
-        out.push_str(&format!(" ({}{:.1} AIC{})", d, aic.0, r));
+    if config.show_aic && aic >= Aic::new(0.1) {
+        out.push_str(&format!(" ({}{:.1} AIC{})", d, aic, r));
     }
 
     Some(out)
@@ -78,7 +81,7 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         let rendered =
-            render_session_cost_segment(NanoAiu(0), false, &cfg, IconSet::Plain, &p).unwrap();
+            render_session_cost_segment(NanoAiu::new(0), false, &cfg, IconSet::Plain, &p).unwrap();
         assert_eq!(rendered, "Session: $0.00");
     }
 
@@ -88,7 +91,7 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         let rendered =
-            render_session_cost_segment(NanoAiu(0), false, &cfg, IconSet::Emoji, &p).unwrap();
+            render_session_cost_segment(NanoAiu::new(0), false, &cfg, IconSet::Emoji, &p).unwrap();
         assert_eq!(rendered, "💰 $0.00");
     }
 
@@ -101,9 +104,14 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         // 500 billion nano AIU = 500 AIC = $5.00
-        let rendered =
-            render_session_cost_segment(NanoAiu(500_000_000_000), false, &cfg, IconSet::Plain, &p)
-                .unwrap();
+        let rendered = render_session_cost_segment(
+            NanoAiu::new(500_000_000_000),
+            false,
+            &cfg,
+            IconSet::Plain,
+            &p,
+        )
+        .unwrap();
         assert_eq!(rendered, "Session: $5.00 (500.0 AIC)");
     }
 
@@ -115,9 +123,14 @@ mod tests {
         };
         let p = Palette::for_theme("plain");
 
-        let rendered =
-            render_session_cost_segment(NanoAiu(500_000_000_000), false, &cfg, IconSet::Plain, &p)
-                .unwrap();
+        let rendered = render_session_cost_segment(
+            NanoAiu::new(500_000_000_000),
+            false,
+            &cfg,
+            IconSet::Plain,
+            &p,
+        )
+        .unwrap();
         assert_eq!(rendered, "Session: $5.00");
     }
 
@@ -127,7 +140,7 @@ mod tests {
 
         // 400 million nano AIU = 0.4 AIC = $0.004, which shows as $0.00.
         let rendered = render_session_cost_segment(
-            NanoAiu(400_000_000),
+            NanoAiu::new(400_000_000),
             false,
             &CostConfig::default(),
             IconSet::Plain,
@@ -141,7 +154,7 @@ mod tests {
             ..Default::default()
         };
         let rendered =
-            render_session_cost_segment(NanoAiu(400_000_000), false, &cfg, IconSet::Plain, &p)
+            render_session_cost_segment(NanoAiu::new(400_000_000), false, &cfg, IconSet::Plain, &p)
                 .unwrap();
         assert_eq!(rendered, "Session: <$0.01 (0.4 AIC)");
     }
@@ -160,8 +173,13 @@ mod tests {
             (40_000_000_000, config_with(0, "$"), "Session: <$1"),
             (400_000_000, config_with(2, "€"), "Session: <€0.01"),
         ] {
-            let rendered =
-                render_session_cost_segment(NanoAiu(nano_aiu), false, &cfg, IconSet::Plain, &p);
+            let rendered = render_session_cost_segment(
+                NanoAiu::new(nano_aiu),
+                false,
+                &cfg,
+                IconSet::Plain,
+                &p,
+            );
             assert_eq!(rendered.as_deref(), Some(expected), "{nano_aiu} nano AIU");
         }
     }
@@ -171,9 +189,14 @@ mod tests {
         let cfg = CostConfig::default();
         let p = Palette::for_theme("plain");
 
-        let rendered =
-            render_session_cost_segment(NanoAiu(80_000_000_000), true, &cfg, IconSet::Plain, &p)
-                .unwrap();
+        let rendered = render_session_cost_segment(
+            NanoAiu::new(80_000_000_000),
+            true,
+            &cfg,
+            IconSet::Plain,
+            &p,
+        )
+        .unwrap();
         assert_eq!(rendered, "Session: 📈 $0.80");
     }
 
@@ -182,9 +205,14 @@ mod tests {
         let cfg = CostConfig::default();
         let p = Palette::for_theme("github");
 
-        let rendered =
-            render_session_cost_segment(NanoAiu(80_000_000_000), true, &cfg, IconSet::Plain, &p)
-                .unwrap();
+        let rendered = render_session_cost_segment(
+            NanoAiu::new(80_000_000_000),
+            true,
+            &cfg,
+            IconSet::Plain,
+            &p,
+        )
+        .unwrap();
         assert!(rendered.contains(&format!("{}$0.80{}", p.tokens_alert, p.reset)));
     }
 
@@ -194,7 +222,7 @@ mod tests {
 
         // 400 billion nano AIU = $4.00
         let rendered = render_session_cost_segment(
-            NanoAiu(400_000_000_000),
+            NanoAiu::new(400_000_000_000),
             false,
             &with_limit(5.0),
             IconSet::Plain,
@@ -209,7 +237,7 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         let rendered = render_session_cost_segment(
-            NanoAiu(500_000_000_000),
+            NanoAiu::new(500_000_000_000),
             false,
             &with_limit(5.0),
             IconSet::Plain,
@@ -225,7 +253,7 @@ mod tests {
 
         // 57 billion nano AIU computes to $0.5700000000000001 in f64.
         let rendered = render_session_cost_segment(
-            NanoAiu(57_000_000_000),
+            NanoAiu::new(57_000_000_000),
             false,
             &with_limit(0.57),
             IconSet::Plain,
@@ -241,7 +269,7 @@ mod tests {
 
         // $5.004 is shown as $5.00: the icon must not contradict the number.
         let rendered = render_session_cost_segment(
-            NanoAiu(500_400_000_000),
+            NanoAiu::new(500_400_000_000),
             false,
             &with_limit(5.0),
             IconSet::Plain,
@@ -257,7 +285,7 @@ mod tests {
 
         // 620 billion nano AIU = $6.20
         let rendered = render_session_cost_segment(
-            NanoAiu(620_000_000_000),
+            NanoAiu::new(620_000_000_000),
             false,
             &with_limit(5.0),
             IconSet::Plain,
@@ -272,7 +300,7 @@ mod tests {
         let p = Palette::for_theme("github");
 
         let rendered = render_session_cost_segment(
-            NanoAiu(620_000_000_000),
+            NanoAiu::new(620_000_000_000),
             false,
             &with_limit(5.0),
             IconSet::Plain,
@@ -288,7 +316,7 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         let rendered = render_session_cost_segment(
-            NanoAiu(620_000_000_000_000),
+            NanoAiu::new(620_000_000_000_000),
             false,
             &cfg,
             IconSet::Plain,
@@ -303,7 +331,7 @@ mod tests {
         let p = Palette::for_theme("plain");
 
         let rendered = render_session_cost_segment(
-            NanoAiu(620_000_000_000),
+            NanoAiu::new(620_000_000_000),
             true,
             &with_limit(5.0),
             IconSet::Plain,

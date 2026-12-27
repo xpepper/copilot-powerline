@@ -64,7 +64,7 @@ fn miss_details(miss: &Miss) -> String {
     let price = miss.nano_aiu.map(|nano| {
         format!(
             " · {}",
-            usd_to_text(aic_to_usd(nano_to_aic(NanoAiu(nano))), "$", 2)
+            usd_to_text(aic_to_usd(nano_to_aic(NanoAiu::new(nano))), "$", 2)
         )
     });
     let cause = miss.cause.map(|cause| match cause {

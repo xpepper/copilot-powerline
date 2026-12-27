@@ -407,7 +407,7 @@ fn main() {
             }
             session_cost::NAME => {
                 if let Some(s) = render_session_cost_segment(
-                    NanoAiu(session_nano),
+                    NanoAiu::new(session_nano),
                     spend_spike,
                     &config.session_cost,
                     config.icon_set,
@@ -418,7 +418,7 @@ fn main() {
             }
             month_cost::NAME => {
                 if let Some(s) = render_month_cost_segment(
-                    NanoAiu(total_month_nano),
+                    NanoAiu::new(total_month_nano),
                     &config.month_cost,
                     config.icon_set,
                     &palette,

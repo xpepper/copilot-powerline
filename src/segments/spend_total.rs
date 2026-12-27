@@ -36,8 +36,8 @@ pub fn render(icon: &str, aic: Aic, total: &SpendTotal, palette: &Palette) -> St
 
     let mut out = format!("{}{}{} {}{}", lbl, icon, r, limit_icon, cost_str);
 
-    if total.show_aic && aic.0 >= 1.0 {
-        out.push_str(&format!(" ({}{:.0} AIC{})", d, aic.0, r));
+    if total.show_aic && aic >= Aic::new(1.0) {
+        out.push_str(&format!(" ({}{:.0} AIC{})", d, aic, r));
     }
 
     out

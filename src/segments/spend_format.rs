@@ -1,6 +1,9 @@
 //! Spend helpers shared by the cost segments: a type for each unit (nano AIU,
 //! AI Credits and USD), the conversions between them, the text an amount is
 //! shown as, and the `alert_above_usd` check.
+//!
+//! Each type keeps its number private, so a value changes unit only through
+//! these conversions.
 
 /// 1 AIC (AI credit) = 1e9 nano AIU.
 const NANO_AIU_PER_AIC: f64 = 1e9;
@@ -9,15 +12,42 @@ const USD_PER_AIC: f64 = 0.01;
 
 /// A count of nano AIU, the unit Copilot reports usage in.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct NanoAiu(pub u64);
+pub struct NanoAiu(u64);
+
+impl NanoAiu {
+    /// Wraps a raw count of nano AIU.
+    pub fn new(count: u64) -> Self {
+        Self(count)
+    }
+}
 
 /// An amount of AI Credits.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Aic(pub f64);
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Aic(f64);
+
+impl Aic {
+    /// Wraps a number that is already in AI Credits.
+    pub fn new(credits: f64) -> Self {
+        Self(credits)
+    }
+}
+
+impl std::fmt::Display for Aic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
 
 /// An amount of US dollars at list price.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Usd(pub f64);
+pub struct Usd(f64);
+
+impl Usd {
+    /// Wraps a number that is already in US dollars.
+    pub fn new(dollars: f64) -> Self {
+        Self(dollars)
+    }
+}
 
 /// AI credits for a count of nano AIU.
 pub fn nano_to_aic(NanoAiu(nano_aiu): NanoAiu) -> Aic {
