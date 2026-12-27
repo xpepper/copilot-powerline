@@ -40,7 +40,7 @@ mod tests {
     use super::*;
     use crate::config::IconSet;
     use crate::segments::names;
-    use crate::units::{Aic, Usd};
+    use crate::units::{Aic, DecimalPlaces, Usd};
 
     #[test]
     fn test_cycle_cost_in_usd() {
@@ -81,7 +81,7 @@ mod tests {
     fn test_cycle_cost_custom_prefix_and_precision() {
         let cfg = CycleCostConfig {
             prefix: Some("GitHub:".to_string()),
-            decimal_places: 0,
+            decimal_places: DecimalPlaces::new(0),
             ..Default::default()
         };
         assert_eq!(
