@@ -148,8 +148,8 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     env:
-      TANGLEGUARD_VERSION: 0.34.0
-      TANGLEGUARD_SHA256: 12c7cd88bd0852f99b7dcb8eb413073146b53eb896c7ad1c01c61c6d7d38cae0
+      TANGLEGUARD_VERSION: 0.36.0
+      TANGLEGUARD_SHA256: 70fb6f9a11261035950430676d975be8ab060e481952c30d7981532873bc8b96
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
