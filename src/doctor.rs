@@ -384,11 +384,7 @@ mod tests {
 
     #[test]
     fn config_locates_a_value_of_the_wrong_type() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("powerline.toml");
-        fs::write(&path, "style = 'plain'\n\n[cache]\nenabled = \"yes\"\n").unwrap();
-
-        let check = check_config(Some(&path));
+        let check = check_config_holding("style = 'plain'\n\n[cache]\nenabled = \"yes\"\n");
 
         assert_check(
             &check,
