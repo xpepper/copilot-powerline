@@ -11,12 +11,7 @@ use std::path::{Path, PathBuf};
 
 #[test]
 fn doctor_reports_four_checks_for_a_working_setup() {
-    let sandbox = Sandbox::new();
-    sandbox.write_config("style = 'plain'");
-    sandbox.create_default_db();
-    write_settings(&sandbox, "copilot-powerline --style plain", 30);
-    let bin = link_binary(&sandbox, "bin");
-    write_gh(&bin, "0");
+    let (sandbox, bin) = working_setup("style = 'plain'");
 
     let (code, stdout) = doctor(&sandbox, &[], &bin);
 
@@ -30,6 +25,18 @@ fn doctor_reports_four_checks_for_a_working_setup() {
     ] {
         assert!(stdout.lines().any(|line| line == expected), "{stdout}");
     }
+}
+
+#[test]
+fn doctor_warns_about_an_unknown_segment_name() {
+    let (sandbox, bin) = working_setup("segments = ['tokens', 'session_cots']");
+
+    let (code, stdout) = doctor(&sandbox, &[], &bin);
+
+    assert_eq!(code, Some(0), "{stdout}");
+    assert_eq!(stdout.lines().count(), 4, "{stdout}");
+    let expected = "warning Config: read ~/.copilot/powerline.toml, ignoring unknown segment names: \"session_cots\"";
+    assert!(stdout.lines().any(|line| line == expected), "{stdout}");
 }
 
 #[test]
@@ -180,6 +187,18 @@ fn doctor_reports_an_unreadable_default_config_or_a_missing_explicit_config() {
 }
 
 // Helpers.
+
+/// A sandbox with `config`, a database, settings that run the linked binary
+/// and a logged-in `gh`, and the directory to use as `PATH`.
+fn working_setup(config: &str) -> (Sandbox, PathBuf) {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(config);
+    sandbox.create_default_db();
+    write_settings(&sandbox, "copilot-powerline --style plain", 30);
+    let bin = link_binary(&sandbox, "bin");
+    write_gh(&bin, "0");
+    (sandbox, bin)
+}
 
 /// Runs `doctor` with `args` and `path` as the whole `PATH`, and returns its
 /// exit code and stdout. It must never write to stderr.
