@@ -11,8 +11,9 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  # A pull request that only touches Markdown skips the Rust jobs. Pushes to
-  # main always run everything.
+  # A pull request that only touches Markdown, files directly under scripts/,
+  # and *.sh files directly under tests/ skips the Rust jobs. Pushes to main
+  # always run everything.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
@@ -24,14 +25,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check for non-docs changes
+      - name: Check whether Rust jobs can be skipped
         id: filter
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+        # --no-renames lists both paths of a moved file, so moving a Rust file
+        # into scripts/ still runs the Rust jobs.
         run: |
           if [ "$EVENT" = pull_request ] &&
-            git diff --name-only "origin/$BASE_REF...HEAD" | bash scripts/docs-only-change; then
+            git diff --name-only --no-renames "origin/$BASE_REF...HEAD" | bash scripts/skip-rust-ci; then
             echo "rust=false" >> "$GITHUB_OUTPUT"
           else
             echo "rust=true" >> "$GITHUB_OUTPUT"
@@ -94,8 +97,8 @@ jobs:
       - name: Test release script
         run: bash tests/test-release.sh
 
-      - name: Test docs-only change detection
-        run: bash tests/test-docs-only-change.sh
+      - name: Test Rust job skipping
+        run: bash tests/test-skip-rust-ci.sh
 
       - name: Test mutants-diff script
         run: bash tests/test-mutants-diff.sh
@@ -239,8 +242,8 @@ jobs:
           if-no-files-found: ignore
 
   # The single required check for main. It passes when every job it needs
-  # passed or was skipped, so a docs-only PR can merge. Add new required jobs
-  # to `needs`; Mutants stays out because it is advisory.
+  # passed or was skipped, so a PR that skips the Rust jobs can merge. Add new
+  # required jobs to `needs`; Mutants stays out because it is advisory.
   ci-ok:
     name: CI ok
     if: always()
