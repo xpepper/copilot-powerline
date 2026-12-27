@@ -12,6 +12,7 @@
 //! however much the log has grown.
 
 use crate::state;
+use crate::units::NanoAiu;
 use crate::utc;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -43,7 +44,7 @@ pub struct Step {
     pub available_tools: Option<u64>,
     /// Price of the input and cache write tokens, in nano AIU. `None` when
     /// the record has no rates for them.
-    pub uncached_nano_aiu: Option<u64>,
+    pub uncached_nano_aiu: Option<NanoAiu>,
 }
 
 /// A compaction that replaced older messages with a summary.
@@ -605,7 +606,7 @@ fn main_step(line: &[u8]) -> Option<Step> {
 
 /// What the input and cache write tokens cost, in nano AIU: cache reads and
 /// output are left out.
-fn uncached_nano_aiu(details: &[TokenDetail]) -> Option<u64> {
+fn uncached_nano_aiu(details: &[TokenDetail]) -> Option<NanoAiu> {
     let mut costs = details
         .iter()
         .filter(|detail| {
@@ -618,7 +619,7 @@ fn uncached_nano_aiu(details: &[TokenDetail]) -> Option<u64> {
         .peekable();
     costs.peek()?;
     let total = costs.try_fold(0u128, |total, cost| total.checked_add(cost?))?;
-    u64::try_from(total).ok()
+    u64::try_from(total).ok().map(NanoAiu::new)
 }
 
 fn main_compaction(line: &[u8]) -> Option<Compaction> {
