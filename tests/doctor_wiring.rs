@@ -111,6 +111,7 @@ fn doctor_accepts_the_direct_forms_copilot_runs() {
 
     for command in [
         "copilot-powerline --theme nord".to_string(),
+        "copilot-powerline bridge --config panel.json".to_string(),
         "\"$BIN/copilot-powerline\"".replace("$BIN", bin.to_str().unwrap()),
         "~/bin\\ with\\ spaces/copilot-powerline".to_string(),
         "~/bin with spaces/copilot-powerline".to_string(),

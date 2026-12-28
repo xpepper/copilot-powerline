@@ -172,6 +172,14 @@ _Avoid_: Colour scheme, skin
 How each Segment is labelled: Nerd Font glyphs, emoji, or plain text.
 _Avoid_: Glyphs, symbols
 
+**Bridge**:
+The experimental way to run copilot-powerline in which claude-powerline draws the status line from Copilot's data. Its segments are claude-powerline's, not our **Segments**.
+_Avoid_: Adapter, port, wrapper
+
+**Usage Slot**:
+The usage of every Session in one quarter of an hour, the unit in which the **Bridge** hands spend to claude-powerline.
+_Avoid_: Bucket, time window
+
 ## Pull request
 
 **Pull Request State**:

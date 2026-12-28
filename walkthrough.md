@@ -3,7 +3,7 @@
 *2026-12-16T18:45:00Z by Showboat 0.6.1*
 <!-- showboat-id: eba64905-145a-4b96-a6e4-f8c86cab5d92 -->
 
-This walkthrough follows `copilot-powerline` from top to bottom in the order that one status line **Refresh** executes it, then covers the detached background workers, the `report` subcommand, and the `doctor` subcommand that share the same binary.
+This walkthrough follows `copilot-powerline` from top to bottom in the order that one status line **Refresh** executes it, then covers the detached background workers, the `report` and `doctor` subcommands, and the experimental `bridge` subcommand that share the same binary.
 
 To stay accurate across normal refactors, the prose links to source files and symbol names instead of quoting line ranges or file counts. Every executable block below runs the release binary (`target/release/copilot-powerline`) against a throwaway `HOME`, so nothing touches your `~/.copilot` directory or cache directory. Re-run every demo with `uvx showboat verify walkthrough.md`.
 
@@ -32,18 +32,19 @@ Tokens: 🔥 120k/200k (60%)  |  Session: $5.00  |  Month: $5.00  |  Cache: 80% 
 
 Seven default Segments were active and six printed: `cache_expiry` hides itself unless the **Prompt Cache** is cold. Hiding by returning `None` is the norm for every Segment.
 
-## 2. `main`: one binary, six jobs
+## 2. `main`: one binary, seven jobs
 
 [`src/main.rs`](src/main.rs) declares every module; `main` parses the command line with `Cli::parse`, then chooses which job this process runs. The hidden `--fetch-*` worker flags come first, because detached workers re-invoke this same binary and must return before any status line work starts:
 
 1. **Background workers**: `--fetch-pr-cache` ([`src/github.rs`](src/github.rs)), `--fetch-branch-size` ([`src/branch_size.rs`](src/branch_size.rs)), and `--fetch-cycle-usage` ([`src/cycle_usage.rs`](src/cycle_usage.rs)), covered in section 10.
 2. **`doctor` subcommand**: checks setup in [`src/doctor.rs`](src/doctor.rs), covered in section 14.
 3. **`report` subcommand**: prints the Cache Cost Report in [`src/cache_report/mod.rs`](src/cache_report/mod.rs), covered in section 13.
-4. **`--init`**: writes a default config via `init_config` in [`src/main.rs`](src/main.rs).
-5. **`--toggle`**: switches the **Display Mode** via `mode::toggle` in [`src/mode.rs`](src/mode.rs).
-6. **Render the status line**: the rest of `main`.
+4. **`bridge` subcommand**: has claude-powerline draw the status line, in [`src/bridge.rs`](src/bridge.rs), covered in section 15.
+5. **`--init`**: writes a default config via `init_config` in [`src/main.rs`](src/main.rs).
+6. **`--toggle`**: switches the **Display Mode** via `mode::toggle` in [`src/mode.rs`](src/mode.rs).
+7. **Render the status line**: the rest of `main`.
 
-The flags live in [`src/cli.rs`](src/cli.rs) (`Cli`, `Command::Report`, and `Command::Doctor`). Each worker flag uses `#[arg(long, hide = true)]`, so `--help` lists only user-facing options, and `args_conflicts_with_subcommands = true` prevents a subcommand from silently ignoring status line flags. `Cli::renders_status_line` checks whether a parsed command renders the status line, which `doctor` reuses to inspect Copilot CLI's `statusLine.command`.
+The flags live in [`src/cli.rs`](src/cli.rs) (`Cli`, `Command::Report`, `Command::Bridge`, and `Command::Doctor`). Each worker flag uses `#[arg(long, hide = true)]`, so `--help` lists only user-facing options, and `args_conflicts_with_subcommands = true` prevents a subcommand from silently ignoring status line flags. `Cli::renders_status_line` checks whether a parsed command renders the status line, which `doctor` reuses to inspect Copilot CLI's `statusLine.command`.
 
 ```bash
 target/release/copilot-powerline --help
@@ -57,6 +58,7 @@ Usage: copilot-powerline [OPTIONS]
 
 Commands:
   report  Print the Cache Cost Report: spend by model and by Session, what the Prompt Cache saved against the No-Cache Price, the Prefix Loss Cost, and the Prefix Loss rate by Step Gap
+  bridge  Experimental: render the status line with claude-powerline, which must be installed, for its look and feel in Copilot CLI
   doctor  Check the status-line setup
   help    Print this message or the help of the given subcommand(s)
 
@@ -540,7 +542,27 @@ warning gh: not installed on PATH (needed by pr and cycle_cost)
 exit: 1
 ```
 
-## 15. How it stays correct
+## 15. The `bridge` subcommand: drawing with claude-powerline (experimental)
+
+`copilot-powerline bridge` is an experiment, still being tested, that brings as much as possible of the look and feel of claude-powerline to Copilot CLI. [`src/bridge.rs`](src/bridge.rs) (`bridge::run`) does not use the Segments, Styles or Themes above:
+
+- `claude_payload` rewrites Copilot's payload into the shape that Claude Code sends.
+- `export_usage` writes the **Usage Slots** from `db::read_recent_usage` as a Claude Code transcript, from which claude-powerline adds up today's and this month's spend.
+- `draw` runs the installed `claude-powerline`, which prints the status line itself.
+
+Copilot CLI shows only stdout, so the bridge prints the reason there when it cannot draw. With claude-powerline missing from `PATH`:
+
+```bash
+export HOME=$(mktemp -d); unset XDG_CACHE_HOME
+B=$PWD/target/release/copilot-powerline
+echo '{}' | env PATH=/usr/bin:/bin "$B" bridge
+```
+
+```output
+copilot-powerline bridge: claude-powerline is not on PATH, install it with: npm install -g @owloops/claude-powerline
+```
+
+## 16. How it stays correct
 
 The tests follow the same split as the code:
 
@@ -552,7 +574,7 @@ Beyond `cargo test`, `scripts/check` runs the CI gates locally (rustfmt, clippy 
 
 ## Recap: one Refresh, start to finish
 
-1. `Cli::parse`: a `--fetch-*` flag runs a detached background worker, `doctor` checks setup, `report` prints the Cache Cost Report, and `--init` writes a default config.
+1. `Cli::parse`: a `--fetch-*` flag runs a detached background worker, `doctor` checks setup, `report` prints the Cache Cost Report, `bridge` hands over to claude-powerline, and `--init` writes a default config.
 2. Load `~/.copilot/powerline.toml` (falling back to defaults on error), apply CLI overrides and any Copilot Theme fallback, and handle `--toggle` or resolve the Display Mode (`mode` override file).
 3. Parse stdin into `CopilotInput`, defaulting anything missing or malformed.
 4. For visible Segments only, gather data: read `.git/HEAD` and disk caches (spawning a throttled detached worker when stale), query SQLite through a 60-second snapshot, update Idle Time, Cache Trend, and Spend Spike snapshots, and fold newly appended Event Log bytes into the Session `Summary`.

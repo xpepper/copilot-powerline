@@ -66,10 +66,10 @@ pub struct Cli {
 impl Cli {
     /// Whether these arguments render the status line.
     ///
-    /// They do not when they name a subcommand, `--init`, `--toggle` or a
-    /// background worker.
+    /// They do not when they name a subcommand other than `bridge`, `--init`,
+    /// `--toggle` or a background worker.
     pub fn renders_status_line(&self) -> bool {
-        self.command.is_none()
+        matches!(self.command, None | Some(Command::Bridge { .. }))
             && !self.init
             && !self.toggle
             && self.fetch_pr_cache.is_none()
@@ -84,6 +84,14 @@ pub enum Command {
     /// Prompt Cache saved against the No-Cache Price, the Prefix Loss Cost,
     /// and the Prefix Loss rate by Step Gap
     Report(ReportArgs),
+    /// Experimental: render the status line with claude-powerline, which must
+    /// be installed, for its look and feel in Copilot CLI
+    Bridge {
+        /// Path to a claude-powerline JSON configuration file
+        /// [default: ~/.copilot/claude-powerline.json]
+        #[arg(short, long, value_name = "FILE")]
+        config: Option<PathBuf>,
+    },
     /// Check the status-line setup
     Doctor {
         /// Path to TOML configuration file
