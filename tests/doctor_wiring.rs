@@ -3,10 +3,9 @@
 
 mod common;
 
-use common::Sandbox;
+use common::{Sandbox, write_executable};
 use serde_json::Value;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -253,9 +252,4 @@ fn write_gh(dir: &Path, code: &str) {
              exit {code}"
         ),
     );
-}
-
-fn write_executable(path: &Path, script: &str) {
-    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }

@@ -342,3 +342,11 @@ pub fn insert_step(conn: &Connection, session_id: &str, nano_aiu: i64, created_a
     )
     .unwrap();
 }
+
+/// Makes the file at `path` a shell script that runs `script`.
+#[cfg(unix)]
+pub fn write_executable(path: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
