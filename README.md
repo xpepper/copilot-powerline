@@ -458,14 +458,16 @@ The bridge reads none of `~/.copilot/powerline.toml`, and it leaves the claude-p
 | `metrics` | Shows durations and changed lines. The message count stays at 0 and the last response time is missing. |
 | `block`, `weekly`, `cacheTimer`, `thinking`, `agent`, `outputStyle` | Stay empty: Copilot CLI does not report them, or the bridge does not translate them yet |
 
-To show the prompt cache hit rate, add an `env` segment with `COPILOT_POWERLINE_CACHE_RATE` as its `variable`. The other segments of `copilot-powerline`, such as `cache_expiry`, `pr` or `fusion`, are not available.
+To show the prompt cache hit rate, add an `env` segment with `COPILOT_POWERLINE_CACHE_HIT_RATE` as its `variable`. The other segments of `copilot-powerline`, such as `cache_expiry`, `pr` or `fusion`, are not available.
 
 Known limits:
 
-- **Speed**: each refresh starts Node.js and takes about 100 ms, instead of less than 15 ms.
+- **Speed**: each refresh starts Node.js and takes about 100 ms, instead of less than 15 ms. A long history adds to that: about 200 ms with 140,000 recorded steps.
 - **Sidebar**: Copilot CLI does not tell a status line command how wide its area is, so a wide panel wraps while the sidebar is open. The example config stays within 64 columns to leave room for it on a terminal of 110 columns or more.
 
-If the panel does not appear, the status line says why.
+- **Missing database**: `today` and `month` show `$0.00` until Copilot's local database can be read once. After that, they keep the last figures while it cannot be read.
+
+If the config cannot be read, or claude-powerline is missing or fails, the status line says why. For anything else, run the command by hand with a sample payload (see [Command Line Options](#command-line-options)) and look at its error output. `COPILOT_POWERLINE_LOG` has no effect with the bridge.
 
 ## Troubleshooting
 

@@ -13,7 +13,7 @@
           "session": { "enabled": true, "type": "cost", "costSource": "official" },
           "today": { "enabled": true, "type": "cost" },
           "month": { "enabled": true, "type": "cost" },
-          "env": { "enabled": true, "variable": "COPILOT_POWERLINE_CACHE_RATE", "prefix": "Cache" }
+          "env": { "enabled": true, "variable": "COPILOT_POWERLINE_CACHE_HIT_RATE", "prefix": "Cache" }
         }
       }
     ],

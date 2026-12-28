@@ -11,59 +11,73 @@ use crate::input::{ContextWindow, CopilotInput};
 use crate::segments::cache::hit_rate;
 use crate::units::nano_to_usd;
 use crate::{state, utc};
+use serde::de::IgnoredAny;
 use serde_json::{Map, Value, json};
-use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The Cache Hit Rate, for an `env` segment of claude-powerline to show.
-const CACHE_RATE_VAR: &str = "COPILOT_POWERLINE_CACHE_RATE";
+const CACHE_HIT_RATE_VAR: &str = "COPILOT_POWERLINE_CACHE_HIT_RATE";
+
+/// Settings of a claude-powerline that also runs in Claude Code. They would
+/// win over the config file.
+const OVERRIDES: [&str; 3] = [
+    "CLAUDE_POWERLINE_CONFIG",
+    "CLAUDE_POWERLINE_STYLE",
+    "CLAUDE_POWERLINE_THEME",
+];
 
 /// Runs claude-powerline on `raw_payload`, with the claude-powerline config at
 /// `config` or, without one, `~/.copilot/claude-powerline.json`. It prints the
 /// status line itself. The error is the text to show in its place.
 pub fn run(config: Option<&Path>, raw_payload: &str) -> Result<(), String> {
-    if let Some(path) = config.filter(|path| !path.is_file()) {
-        return Err(format!("no config file at {}", path.display()));
-    }
-    // A missing default file is passed on: without the argument,
-    // claude-powerline would look for Claude Code's config.
-    let config = config
-        .map(Path::to_path_buf)
-        .or_else(default_config_path)
-        .unwrap_or_default();
-    let mut config_arg = OsString::from("--config=");
-    config_arg.push(config);
-
+    let config = checked_config(config)?;
     let input = CopilotInput::from_json(raw_payload);
-    let dirs = Dirs::prepare()?;
-    let exported = export_usage(&dirs.usage_file());
-    let cache_dir = match exported {
-        Ok(()) => dirs.cache.clone(),
-        Err(_) => dirs.throwaway_cache.clone(),
-    };
+    let claude_dirs = ClaudeDirs::under(&state::base_dir().join("claude-powerline"))?;
+    if let Err(reason) = export_usage(&claude_dirs) {
+        // The panel can still show the rest, and the last export.
+        eprintln!("copilot-powerline bridge: {reason}");
+    }
 
     let mut command = Command::new("claude-powerline");
+    // As two arguments: claude-powerline cuts `--config=PATH` at an `=` in
+    // the path.
     command
-        .arg(config_arg)
-        .env("CLAUDE_CONFIG_DIR", &dirs.claude)
-        .env("CLAUDE_POWERLINE_CACHE_DIR", &cache_dir)
+        .arg("--config")
+        .arg(config)
+        .env("CLAUDE_CONFIG_DIR", &claude_dirs.config)
+        .env("CLAUDE_POWERLINE_CACHE_DIR", &claude_dirs.totals)
         .stdin(Stdio::piped());
-    match cache_rate(&input.context_window) {
-        Some(rate) => command.env(CACHE_RATE_VAR, rate),
-        None => command.env_remove(CACHE_RATE_VAR),
-    };
-    let drawn = draw(&mut command, &claude_payload(raw_payload, &input));
-
-    if exported.is_err() {
-        let _ = std::fs::remove_dir_all(&dirs.throwaway_cache);
+    for name in OVERRIDES {
+        command.env_remove(name);
     }
-    drawn
+    match cache_hit_rate(&input.context_window) {
+        Some(rate) => command.env(CACHE_HIT_RATE_VAR, rate),
+        None => command.env_remove(CACHE_HIT_RATE_VAR),
+    };
+    draw(&mut command, &claude_payload(raw_payload, &input))
 }
 
-fn default_config_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".copilot").join("claude-powerline.json"))
+/// The path of the config to use. claude-powerline draws its default look
+/// without a word when it cannot use a config, so this says why instead.
+fn checked_config(config: Option<&Path>) -> Result<PathBuf, String> {
+    let path = match config {
+        Some(path) => path.to_path_buf(),
+        None => dirs::home_dir()
+            .ok_or("home directory unavailable")?
+            .join(".copilot")
+            .join("claude-powerline.json"),
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str::<IgnoredAny>(&content)
+            .map(|_| path.clone())
+            .map_err(|error| format!("cannot parse {} ({error})", path.display())),
+        // The path is still passed on: without one, claude-powerline would
+        // look for Claude Code's config.
+        Err(error) if error.kind() == ErrorKind::NotFound && config.is_none() => Ok(path),
+        Err(error) => Err(format!("cannot read {} ({error})", path.display())),
+    }
 }
 
 /// Runs claude-powerline with `payload` on its stdin and this process's
@@ -85,55 +99,67 @@ fn draw(command: &mut Command, payload: &Value) -> Result<(), String> {
     }
 }
 
-/// Where claude-powerline looks for transcripts and keeps its totals, apart
-/// from the ones it uses with Claude Code.
-struct Dirs {
+/// Where claude-powerline looks for transcripts and saves its totals, apart
+/// from the directories it uses with Claude Code.
+#[derive(Debug)]
+struct ClaudeDirs {
     /// Stands in for `~/.claude`.
-    claude: PathBuf,
-    cache: PathBuf,
-    /// Used in place of `cache`, and then deleted, while the export may be
-    /// out of date: claude-powerline never recounts a finished day once its
-    /// total is saved.
-    throwaway_cache: PathBuf,
+    config: PathBuf,
+    /// What claude-powerline counted in the export.
+    totals: PathBuf,
 }
 
-impl Dirs {
-    /// Creates the `claude` directory. claude-powerline falls back to the real
-    /// `~/.claude` when it is missing, so nothing is drawn without it.
-    fn prepare() -> Result<Self, String> {
-        let base = state::base_dir().join("claude-powerline");
-        let dirs = Self {
-            claude: base.join("claude"),
-            cache: base.join("cache"),
-            throwaway_cache: base.join(format!("cache.{}", std::process::id())),
+impl ClaudeDirs {
+    /// The directories under `base`, with `config` created. claude-powerline
+    /// falls back to the real `~/.claude` when it finds none, and it takes a
+    /// comma for the end of the path, so both are errors.
+    fn under(base: &Path) -> Result<Self, String> {
+        let claude_dirs = Self {
+            config: base.join("claude"),
+            totals: base.join("cache"),
         };
-        state::ensure_private_dir(&base)
-            .and_then(|()| state::ensure_private_dir(&dirs.claude))
-            .map_err(|error| format!("cannot create {} ({error})", dirs.claude.display()))?;
-        Ok(dirs)
+        let config = claude_dirs.config.display();
+        if config.to_string().contains(',') {
+            return Err(format!(
+                "claude-powerline cannot use a path with a comma: {config}"
+            ));
+        }
+        state::ensure_private_dir(base)
+            .and_then(|()| state::ensure_private_dir(&claude_dirs.config))
+            .map_err(|error| format!("cannot create {config} ({error})"))?;
+        Ok(claude_dirs)
     }
 
     fn usage_file(&self) -> PathBuf {
-        self.claude.join("projects/copilot/usage.jsonl")
+        self.config.join("projects/copilot/usage.jsonl")
     }
 }
 
-/// Writes the usage of every Session to `path` as a Claude Code transcript.
-/// Leaves the file as it is when nothing changed or the database cannot be
-/// read.
-fn export_usage(path: &Path) -> Result<(), String> {
+/// Writes this month's usage of every Session as a Claude Code transcript.
+/// Leaves the last one in place when nothing changed or the database cannot
+/// be read.
+fn export_usage(claude_dirs: &ClaudeDirs) -> Result<(), String> {
+    let path = claude_dirs.usage_file();
     let db_path = db::default_db_path().ok_or("home directory unavailable")?;
-    // Newest first, so that any change shows in the first bytes of the file:
-    // claude-powerline compares those to tell a rewritten transcript from one
-    // that has only grown.
     let transcript: String = db::read_recent_usage(&db_path)?
         .iter()
         .map(|slot| format!("{}\n", transcript_entry(slot)))
         .collect();
-    if std::fs::read_to_string(path).is_ok_and(|current| current == transcript) {
+    if std::fs::read_to_string(&path).is_ok_and(|current| current == transcript) {
         return Ok(());
     }
-    state::write_private_atomic(path, transcript.as_bytes())
+
+    // claude-powerline never recounts a finished day once its total is saved,
+    // so the totals go whenever the usage changes. They go first: if this
+    // stops halfway, the next Refresh still sees a change.
+    match std::fs::remove_dir_all(&claude_dirs.totals) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            let totals = claude_dirs.totals.display();
+            return Err(format!("cannot delete {totals} ({error})"));
+        }
+        _ => {}
+    }
+    state::write_private_atomic(&path, transcript.as_bytes())
         .map_err(|error| format!("cannot write {} ({error})", path.display()))
 }
 
@@ -207,7 +233,22 @@ fn object<'a>(payload: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<Str
 }
 
 /// The Cache Hit Rate as text, `None` before the first Step.
-fn cache_rate(context: &ContextWindow) -> Option<String> {
+fn cache_hit_rate(context: &ContextWindow) -> Option<String> {
     let read = context.total_cache_read_tokens?;
     hit_rate(read, context.total_input_tokens?).map(|rate| format!("{rate:.0}%"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_a_directory_that_claude_powerline_would_misread() {
+        let home = tempfile::tempdir().unwrap();
+
+        let refused = ClaudeDirs::under(&home.path().join("a,b")).unwrap_err();
+
+        assert!(refused.contains("a path with a comma"), "{refused}");
+        assert!(ClaudeDirs::under(&home.path().join("a b")).is_ok());
+    }
 }

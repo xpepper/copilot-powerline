@@ -4,7 +4,7 @@ A Rust status-line tool for GitHub Copilot CLI. Every refresh is a fresh process
 
 ## Global
 
-- The hot path stays under 15 ms: no network, no heavy dependencies, no async runtime. Slow work (`gh` or `git` commands) runs in a detached background worker that only writes a disk cache.
+- The hot path stays under 15 ms: no network, no heavy dependencies, no async runtime. Slow work (`gh` or `git` commands) runs in a detached background worker that only writes a disk cache. The one exception is the experimental `copilot-powerline bridge`, which runs claude-powerline on every refresh ([ADR 0002](../docs/adr/0002-experimental-claude-powerline-bridge.md)).
 - Stdin payloads can be empty or change shape. Deserialize with `Option<T>` or `#[serde(default)]` and never panic.
 - Copilot's SQLite database is opened read-only (`SQLITE_OPEN_READ_ONLY`, `busy_timeout` 500 ms) and never written.
 - State kept across refreshes goes through `src/state.rs` (private cache dir, atomic writes).

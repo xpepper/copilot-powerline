@@ -4,17 +4,18 @@
 
 mod common;
 
-use common::{LONG_AGO, NOW, Sandbox, insert_step};
+use common::{LONG_AGO, NOW, Sandbox, insert_step, write_executable};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 
 #[test]
 fn hands_the_payload_over_in_claude_codes_shape() {
     let bridge = Bridge::new();
 
-    let shown = bridge.refresh(&copilot_payload(), &[]);
+    let shown = bridge.refresh_default();
 
     assert_eq!(shown, "PANEL");
     let payload = bridge.received_payload();
@@ -38,7 +39,7 @@ fn hands_the_payload_over_in_claude_codes_shape() {
     assert_eq!(payload["version"], "1.0.129");
     // It names a directory, which claude-powerline would read as a file.
     assert_eq!(payload.get("transcript_path"), None);
-    assert_eq!(bridge.received("cache_rate"), "88%");
+    assert_eq!(bridge.received("cache_hit_rate"), "88%");
 }
 
 #[test]
@@ -56,19 +57,19 @@ fn leaves_out_what_the_payload_does_not_say() {
         );
         assert_eq!(received["model"]["display_name"], "Copilot", "{payload}");
         assert_eq!(received["cost"]["total_cost_usd"], 0.0, "{payload}");
-        assert_eq!(bridge.received("cache_rate"), "unset", "{payload}");
+        assert_eq!(bridge.received("cache_hit_rate"), "unset", "{payload}");
     }
 }
 
 #[test]
-fn exports_the_spend_of_every_session_since_last_month() {
+fn exports_this_months_spend_of_every_session() {
     let bridge = Bridge::new();
     let conn = bridge.sandbox.create_default_db();
     insert_step(&conn, "current", 150_000_000_000, NOW);
     insert_step(&conn, "other", 70_000_000_000, NOW);
     insert_step(&conn, "other", 900_000_000_000, LONG_AGO);
 
-    bridge.refresh(&copilot_payload(), &[]);
+    bridge.refresh_default();
 
     assert_exported_cost(&bridge, 2.2);
     let usage = bridge.received_usage();
@@ -92,14 +93,14 @@ fn exports_the_spend_of_every_session_since_last_month() {
 fn exports_steps_by_quarter_hour_newest_first() {
     let bridge = Bridge::new();
     let conn = bridge.sandbox.create_default_db();
-    let today = |time: &str| format!("{} {time}", today_utc(&conn));
+    let day = today_utc(&conn);
+    let today = |time: &str| format!("{day} {time}");
     insert_step(&conn, "a", 100_000_000_000, &today("00:00:00"));
     insert_step(&conn, "b", 200_000_000_000, &today("00:14:59"));
     insert_step(&conn, "a", 400_000_000_000, &today("00:15:00"));
 
-    bridge.refresh(&copilot_payload(), &[]);
+    bridge.refresh_default();
 
-    let day = today_utc(&conn);
     let exported: Vec<_> = bridge
         .received_usage()
         .iter()
@@ -115,44 +116,95 @@ fn exports_steps_by_quarter_hour_newest_first() {
 }
 
 #[test]
-fn exports_what_was_spent_since_the_last_refresh() {
+fn exports_the_first_hours_of_a_month_that_starts_before_the_utc_one() {
     let bridge = Bridge::new();
     let conn = bridge.sandbox.create_default_db();
-    insert_step(&conn, "current", 150_000_000_000, NOW);
-    bridge.refresh(&copilot_payload(), &[]);
+    // Midnight on the 1st in UTC+14, the time zone furthest ahead.
+    let first: String = conn
+        .query_row(
+            "SELECT datetime('now', 'start of month', '-14 hours')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    insert_step(&conn, "current", 150_000_000_000, &first);
+
+    bridge.refresh_default();
+
+    assert_exported_cost(&bridge, 1.5);
+}
+
+#[test]
+fn exports_what_was_spent_since_the_last_refresh() {
+    let (bridge, conn) = Bridge::after_spending();
     assert_exported_cost(&bridge, 1.5);
 
     insert_step(&conn, "other", 70_000_000_000, NOW);
-    bridge.refresh(&copilot_payload(), &[]);
+    bridge.refresh_default();
 
     assert_exported_cost(&bridge, 2.2);
 }
 
 #[test]
-fn keeps_the_last_export_and_saves_no_totals_while_the_database_cannot_be_read() {
-    let bridge = Bridge::new();
-    let conn = bridge.sandbox.create_default_db();
-    insert_step(&conn, "current", 150_000_000_000, NOW);
+fn drops_the_totals_claude_powerline_saved_only_when_the_spend_changed() {
+    let (bridge, conn) = Bridge::after_spending();
+    let saved = PathBuf::from(bridge.received("cache_dir")).join("usage/day.json");
+    fs::write(&saved, "{}").unwrap();
+
+    bridge.refresh_default();
+    assert!(saved.exists());
+
+    // claude-powerline never recounts a finished day once its total is saved,
+    // so it would miss a Step that Copilot recorded after that.
+    insert_step(&conn, "other", 70_000_000_000, NOW);
+    bridge.refresh_default();
+    assert!(!saved.exists());
+}
+
+#[test]
+fn keeps_the_last_export_while_the_database_cannot_be_read() {
+    let (bridge, conn) = Bridge::after_spending();
     drop(conn);
-    bridge.refresh(&copilot_payload(), &[]);
     let usage = bridge.received("usage");
-    let cache_dir = bridge.received("cache_dir");
-    assert!(Path::new(&cache_dir).is_dir());
 
     fs::write(
         bridge.sandbox.copilot_dir().join("session-store.db"),
         "not a database",
     )
     .unwrap();
-    bridge.refresh(&copilot_payload(), &[]);
+    let output = bridge.refresh_output(&copilot_payload(), &[], &[]);
 
+    assert_eq!(output.stdout, b"PANEL\n");
     assert_eq!(bridge.received("usage"), usage);
-    // claude-powerline trusts a finished day's total once it is saved, so a
-    // total made without the database must not outlive the Refresh.
-    let throwaway = bridge.received("cache_dir");
-    assert_ne!(throwaway, cache_dir);
-    assert!(!Path::new(&throwaway).exists());
-    assert!(Path::new(&cache_dir).is_dir());
+    // Copilot CLI does not show stderr; whoever runs the command by hand
+    // sees why the spend does not move.
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("copilot-powerline bridge: Failed to read "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn ignores_the_settings_of_a_claude_code_status_line() {
+    let bridge = Bridge::new();
+
+    bridge.refresh_output(
+        &copilot_payload(),
+        &[],
+        &[
+            ("CLAUDE_CONFIG_DIR", Path::new("/elsewhere")),
+            ("CLAUDE_POWERLINE_CACHE_DIR", Path::new("/elsewhere")),
+            ("CLAUDE_POWERLINE_CONFIG", Path::new("/elsewhere")),
+            ("CLAUDE_POWERLINE_STYLE", Path::new("minimal")),
+            ("CLAUDE_POWERLINE_THEME", Path::new("light")),
+        ],
+    );
+
+    // They would win over the config file.
+    assert_eq!(bridge.received("overrides"), "");
+    assert!(!bridge.received("claude_dir").contains("elsewhere"));
+    assert!(!bridge.received("cache_dir").contains("elsewhere"));
 }
 
 #[test]
@@ -160,7 +212,7 @@ fn never_points_claude_powerline_at_the_real_claude_directory() {
     let bridge = Bridge::new();
     fs::create_dir_all(bridge.sandbox.home().join(".claude/projects")).unwrap();
 
-    bridge.refresh(&copilot_payload(), &[]);
+    bridge.refresh_default();
 
     let state_dir = bridge.sandbox.state_dir();
     for name in ["claude_dir", "cache_dir"] {
@@ -173,20 +225,21 @@ fn never_points_claude_powerline_at_the_real_claude_directory() {
 #[test]
 fn uses_the_config_in_the_copilot_directory_unless_told_otherwise() {
     let bridge = Bridge::new();
-    let custom = bridge.sandbox.home().join("custom.json");
+    // claude-powerline cuts `--config=a=b.json` at the second `=`.
+    let custom = bridge.sandbox.home().join("a=b.json");
     fs::write(&custom, "{}").unwrap();
 
-    bridge.refresh(&copilot_payload(), &[]);
+    bridge.refresh_default();
     let default = bridge.sandbox.copilot_dir().join("claude-powerline.json");
     assert_eq!(
         bridge.received("args"),
-        format!("--config={}", default.display())
+        format!("--config\n{}\n", default.display())
     );
 
     bridge.refresh(&copilot_payload(), &["--config", custom.to_str().unwrap()]);
     assert_eq!(
         bridge.received("args"),
-        format!("--config={}", custom.display())
+        format!("--config\n{}\n", custom.display())
     );
 }
 
@@ -198,18 +251,29 @@ fn says_in_the_status_line_why_there_is_no_panel() {
     // claude-powerline itself would fall back to its default look.
     assert_eq!(
         bridge.refresh(&payload, &["--config", "missing.json"]),
-        "copilot-powerline bridge: no config file at missing.json"
+        "copilot-powerline bridge: cannot read missing.json (No such file or directory (os error 2))"
     );
+    let default = bridge.sandbox.copilot_dir().join("claude-powerline.json");
+    fs::create_dir_all(bridge.sandbox.copilot_dir()).unwrap();
+    fs::write(&default, "{").unwrap();
+    assert_eq!(
+        bridge.refresh_default(),
+        format!(
+            "copilot-powerline bridge: cannot parse {} (EOF while parsing an object at line 1 column 1)",
+            default.display()
+        )
+    );
+    fs::remove_file(default).unwrap();
 
     bridge.install("exit 3");
     assert_eq!(
-        bridge.refresh(&payload, &[]),
+        bridge.refresh_default(),
         "copilot-powerline bridge: claude-powerline failed (exit status: 3)"
     );
 
     fs::remove_file(bridge.bin().join("claude-powerline")).unwrap();
     assert_eq!(
-        bridge.refresh(&payload, &[]),
+        bridge.refresh_default(),
         "copilot-powerline bridge: claude-powerline is not on PATH, install it with: npm install -g @owloops/claude-powerline"
     );
 }
@@ -221,8 +285,9 @@ const RECORD: &str = r#"
 out="$HOME/received"
 mkdir -p "$out"
 cat > "$out/payload"
-printf '%s' "$*" > "$out/args"
-printf '%s' "${COPILOT_POWERLINE_CACHE_RATE-unset}" > "$out/cache_rate"
+printf '%s\n' "$@" > "$out/args"
+printf '%s' "$CLAUDE_POWERLINE_CONFIG$CLAUDE_POWERLINE_STYLE$CLAUDE_POWERLINE_THEME" > "$out/overrides"
+printf '%s' "${COPILOT_POWERLINE_CACHE_HIT_RATE-unset}" > "$out/cache_hit_rate"
 printf '%s' "$CLAUDE_CONFIG_DIR" > "$out/claude_dir"
 printf '%s' "$CLAUDE_POWERLINE_CACHE_DIR" > "$out/cache_dir"
 mkdir -p "$CLAUDE_POWERLINE_CACHE_DIR/usage"
@@ -244,6 +309,15 @@ impl Bridge {
         bridge
     }
 
+    /// Refreshed once, after a Step of $1.50. Returns the database too.
+    fn after_spending() -> (Self, Connection) {
+        let bridge = Self::new();
+        let conn = bridge.sandbox.create_default_db();
+        insert_step(&conn, "current", 150_000_000_000, NOW);
+        bridge.refresh_default();
+        (bridge, conn)
+    }
+
     fn bin(&self) -> PathBuf {
         self.sandbox.home().join("bin")
     }
@@ -251,17 +325,29 @@ impl Bridge {
     /// Makes `claude-powerline` the shell script `body`.
     fn install(&self, body: &str) {
         fs::create_dir_all(self.bin()).unwrap();
-        let program = self.bin().join("claude-powerline");
-        fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&self.bin().join("claude-powerline"), body);
     }
 
     fn refresh(&self, payload: &str, args: &[&str]) -> String {
+        let output = self.refresh_output(payload, args, &[]);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim_end()
+            .to_string()
+    }
+
+    /// Runs one refresh with `copilot_payload` and the default config.
+    fn refresh_default(&self) -> String {
+        self.refresh(&copilot_payload(), &[])
+    }
+
+    fn refresh_output(&self, payload: &str, args: &[&str], envs: &[(&str, &Path)]) -> Output {
         let path = format!("{}:/usr/bin:/bin", self.bin().display());
-        self.sandbox.refresh_with_env(
+        self.sandbox.refresh_output(
             payload,
             &[&["bridge"], args].concat(),
-            &[("PATH", Path::new(&path))],
+            &[envs, &[("PATH", Path::new(&path))]].concat(),
         )
     }
 
@@ -288,7 +374,7 @@ fn assert_exported_cost(bridge: &Bridge, expected: f64) {
     assert!((cost - expected).abs() < 1e-9, "{usage:?}");
 }
 
-fn today_utc(conn: &rusqlite::Connection) -> String {
+fn today_utc(conn: &Connection) -> String {
     conn.query_row("SELECT date('now')", [], |row| row.get(0))
         .unwrap()
 }
