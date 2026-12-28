@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Reads changed paths, one per line, on stdin. Exits 0 when CI can skip the
+# Rust jobs: every path is a Markdown file, a file directly under scripts/, or
+# a *.sh file directly under tests/. An empty list exits 1: if the diff could
+# not be computed, every check runs.
+#
+# This assumes that nothing in scripts/ affects the Rust build or the Rust
+# tests. If a script ever does, narrow the scripts/ pattern. Scripts that the
+# skipped jobs run, such as check-tangles, get no exception: their own shell
+# tests still run.
+set -euo pipefail
+
+found=0
+while IFS= read -r changed || [ -n "$changed" ]; do
+  [ -n "$changed" ] || continue
+  case "$changed" in
+    *.md) found=1 ;;
+    # `*` also matches `/`, so nested paths must be rejected first.
+    scripts/*/* | tests/*/*) exit 1 ;;
+    scripts/* | tests/*.sh) found=1 ;;
+    *) exit 1 ;;
+  esac
+done
+
+[ "$found" -eq 1 ]
