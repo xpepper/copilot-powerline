@@ -70,9 +70,8 @@ fn exports_the_spend_of_every_session_since_last_month() {
 
     bridge.refresh(&copilot_payload(), &[]);
 
+    assert_exported_cost(&bridge, 2.2);
     let usage = bridge.received_usage();
-    let cost: f64 = usage.iter().map(|u| u["costUSD"].as_f64().unwrap()).sum();
-    assert!((cost - 2.2).abs() < 1e-9, "{usage:?}");
     // Each Step sent 1,000 input tokens, 700 of them read from the Prompt
     // Cache and 200 written to it, and got 50 back. Claude counts them apart.
     for (field, expected) in [
@@ -113,6 +112,20 @@ fn exports_steps_by_quarter_hour_newest_first() {
             (json!(format!("{day}T00:00:00Z")), json!(3.0)),
         ]
     );
+}
+
+#[test]
+fn exports_what_was_spent_since_the_last_refresh() {
+    let bridge = Bridge::new();
+    let conn = bridge.sandbox.create_default_db();
+    insert_step(&conn, "current", 150_000_000_000, NOW);
+    bridge.refresh(&copilot_payload(), &[]);
+    assert_exported_cost(&bridge, 1.5);
+
+    insert_step(&conn, "other", 70_000_000_000, NOW);
+    bridge.refresh(&copilot_payload(), &[]);
+
+    assert_exported_cost(&bridge, 2.2);
 }
 
 #[test]
@@ -267,6 +280,12 @@ impl Bridge {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+}
+
+fn assert_exported_cost(bridge: &Bridge, expected: f64) {
+    let usage = bridge.received_usage();
+    let cost: f64 = usage.iter().map(|u| u["costUSD"].as_f64().unwrap()).sum();
+    assert!((cost - expected).abs() < 1e-9, "{usage:?}");
 }
 
 fn today_utc(conn: &rusqlite::Connection) -> String {
