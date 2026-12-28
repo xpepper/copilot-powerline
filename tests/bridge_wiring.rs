@@ -162,6 +162,22 @@ fn drops_the_totals_claude_powerline_saved_only_when_the_spend_changed() {
 }
 
 #[test]
+fn exports_nothing_new_until_the_saved_totals_can_be_deleted() {
+    let (bridge, conn) = Bridge::after_spending();
+    let totals = PathBuf::from(bridge.received("cache_dir"));
+    fs::remove_dir_all(&totals).unwrap();
+    fs::write(&totals, "not a directory").unwrap();
+    insert_step(&conn, "other", 70_000_000_000, NOW);
+
+    bridge.refresh_default();
+    assert_exported_cost(&bridge, 1.5);
+
+    fs::remove_file(&totals).unwrap();
+    bridge.refresh_default();
+    assert_exported_cost(&bridge, 2.2);
+}
+
+#[test]
 fn keeps_the_last_export_while_the_database_cannot_be_read() {
     let (bridge, conn) = Bridge::after_spending();
     drop(conn);

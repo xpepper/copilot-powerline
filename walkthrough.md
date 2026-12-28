@@ -550,12 +550,12 @@ exit: 1
 - `export_usage` writes the **Usage Slots** from `db::read_recent_usage` as a Claude Code transcript, from which claude-powerline adds up today's and this month's spend.
 - `draw` runs the installed `claude-powerline`, which prints the status line itself.
 
-Copilot CLI shows only stdout, so the bridge prints the reason there when it cannot draw. With claude-powerline missing from `PATH`:
+Copilot CLI shows only stdout, so the bridge prints the reason there when it cannot draw. When it can draw but cannot update the spend, the reason goes to stderr, for whoever runs the command by hand. With claude-powerline missing from `PATH`:
 
 ```bash
 export HOME=$(mktemp -d); unset XDG_CACHE_HOME
 B=$PWD/target/release/copilot-powerline
-echo '{}' | env PATH=/usr/bin:/bin "$B" bridge
+echo '{}' | env PATH=/usr/bin:/bin "$B" bridge 2>/dev/null
 ```
 
 ```output
