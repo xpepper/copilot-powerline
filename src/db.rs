@@ -44,6 +44,51 @@ pub fn get_month_other_sessions_nano(db_path: &Path, session_id: Option<&str>) -
         .unwrap_or_default()
 }
 
+/// The usage of every Session in one quarter of an hour. Quarters keep an
+/// export short, and midnight falls between two of them in every time zone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageSlot {
+    /// When the quarter starts, in Unix seconds.
+    pub start: u64,
+    pub nano_aiu: NanoAiu,
+    /// Includes the tokens read from and written to the Prompt Cache.
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+/// The Usage Slots that hold any usage, newest first, going back at least to
+/// the start of the current month in any time zone.
+pub fn read_recent_usage(db_path: &Path) -> Result<Vec<UsageSlot>, String> {
+    // A local month starts up to 14 hours before the UTC one, and up to 12
+    // hours into a UTC month the local one can still be the month before.
+    let query = "
+        SELECT strftime('%s', created_at) / 900 * 900 AS start,
+            SUM(total_nano_aiu), SUM(input_tokens), SUM(output_tokens),
+            SUM(cache_read_tokens), SUM(cache_write_tokens)
+        FROM assistant_usage_events
+        WHERE created_at >= date('now', '-1 day', 'start of month', '-1 day')
+        GROUP BY start
+        HAVING start IS NOT NULL
+        ORDER BY start DESC
+    ";
+    read_rows(db_path, query, (), |row| {
+        let count = |column| -> rusqlite::Result<u64> {
+            let sum: Option<i64> = row.get(column)?;
+            Ok(sum.unwrap_or(0).max(0) as u64)
+        };
+        Ok(UsageSlot {
+            start: count(0)?,
+            nano_aiu: NanoAiu::new(count(1)?),
+            input_tokens: count(2)?,
+            output_tokens: count(3)?,
+            cache_read_tokens: count(4)?,
+            cache_write_tokens: count(5)?,
+        })
+    })
+}
+
 /// One `assistant_usage_events` row that has `token_details_json`, as the
 /// Cache Cost Report reads it.
 #[derive(Debug, Clone, PartialEq)]

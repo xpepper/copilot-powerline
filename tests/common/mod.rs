@@ -293,14 +293,18 @@ impl Sandbox {
     }
 }
 
-/// Creates an empty Copilot database at `path` with the one table the
-/// month-to-date query reads.
+/// Creates an empty Copilot database at `path` with the one table the spend
+/// queries read.
 pub fn create_db(path: &Path) -> Connection {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let conn = Connection::open(path).unwrap();
     conn.execute(
         "CREATE TABLE assistant_usage_events (
             session_id TEXT,
+            input_tokens INTEGER,
+            output_tokens INTEGER,
+            cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER,
             total_nano_aiu INTEGER,
             created_at TEXT
         )",
@@ -324,4 +328,25 @@ pub fn insert_usage(conn: &Connection, session_id: &str, nano_aiu: i64, created_
         (session_id, nano_aiu, created_at),
     )
     .unwrap();
+}
+
+/// Like `insert_usage`, for a Step with token counts: 1,000 input tokens, of
+/// which 700 were read from the Prompt Cache and 200 written to it, and 50
+/// output tokens. `created_at` is stored in the form Copilot CLI writes.
+pub fn insert_step(conn: &Connection, session_id: &str, nano_aiu: i64, created_at: &str) {
+    conn.execute(
+        "INSERT INTO assistant_usage_events (session_id, input_tokens, output_tokens,
+             cache_read_tokens, cache_write_tokens, total_nano_aiu, created_at)
+         VALUES (?1, 1000, 50, 700, 200, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', ?3))",
+        (session_id, nano_aiu, created_at),
+    )
+    .unwrap();
+}
+
+/// Makes the file at `path` a shell script that runs `script`.
+#[cfg(unix)]
+pub fn write_executable(path: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }

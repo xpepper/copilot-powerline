@@ -104,6 +104,7 @@ Inspired by [`claude-powerline`](https://github.com/Owloops/claude-powerline).
 - **Active Model** *(optional)*: Shows the model in use and, with `auto`, which model the router picked (e.g. `Auto → Claude Opus 4.5`). Opt in by adding `model` to `segments`.
 - **Fusion Routing** *(optional)*: Shows Fusion's execution pattern, observed models and roles, handoffs, and completion state. Opt in by adding `fusion` to `segments`.
 - **Cache Cost Report**: `copilot-powerline report` looks back over past sessions, shows per model what prompt caching saved and what its Prefix Losses cost, lists the most expensive sessions, and shows how often a Prefix Loss follows a short or a long Step Gap. It can also walk through one session step by step (see [Cache Cost Report](#cache-cost-report)).
+- **claude-powerline Bridge** *(experimental)*: Draws the status line with [`claude-powerline`](https://github.com/Owloops/claude-powerline), to bring as much of its look and feel as possible to Copilot CLI, including its boxed panel and its visual editor. Still being tested (see [claude-powerline bridge](#claude-powerline-bridge-experimental)).
 - **Compact Mode**: Switch to a shorter segment list and back with `copilot-powerline --toggle`, without restarting Copilot (see [Compact mode](#compact-mode)).
 - **Configurable AIC Display**: Toggle whether AI Credits (`... AIC`) appear alongside dollar amounts.
 - **Multiple Styles & Icon Sets**: Choose from `minimal`, `powerline`, `capsule`, or `plain`, with `nerd`, `emoji`, or `plain` icons.
@@ -325,6 +326,10 @@ copilot-powerline report --top 10
 copilot-powerline report --session 7c1e9b42
 copilot-powerline report --session 7c1e9b42 --all-steps
 
+# Experimental: draw the status line with claude-powerline
+copilot-powerline bridge
+copilot-powerline bridge --config /path/to/claude-powerline.json
+
 # Show all options, or the installed version
 copilot-powerline --help
 copilot-powerline --version
@@ -419,6 +424,50 @@ Actual=$7.10 | NoCache=$22.30 | Saved=$15.20 | Losses=2 | Loss=$0.85
 Without `--all-steps`, the list holds only the first step, every Prefix Loss, every step after a Step Gap of 5 minutes or more, and every step billed $0.40 or more.
 
 ---
+
+## claude-powerline bridge (experimental)
+
+> [!WARNING]
+> This feature is experimental and I am still testing it. Its options, its behaviour and the figures it can show may change in any release, and it may be removed.
+
+`copilot-powerline bridge` lets you bring as much as possible of the look and feel of [`claude-powerline`](https://github.com/Owloops/claude-powerline), a status line for Claude Code, to your Copilot CLI. It translates what Copilot CLI reports into what claude-powerline expects, and claude-powerline draws the status line: its themes, its styles, its boxed panel, and any design from its visual editor, [Powerline Studio](https://powerline.owloops.com/).
+
+```text
+╭ ✱ gpt 6.2 ──────────────────────────── ~/w/copilot-powerline ╮
+│ ▪▪▪▪▪▪▪▪▪▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫▫  22%  89.0K/400.0K │
+├──────────────────────────────────────────────────────────────┤
+│ ⎇ main ✓                                  Cache:88%          │
+│ § $2.20              ☉ $4.75 today        ◫ $61.20 month     │
+╰────────────────────────────────────────────────── ◈ v1.0.129 ╯
+```
+
+To try it:
+
+1. Install claude-powerline, which needs Node.js: `npm install -g @owloops/claude-powerline`. The bridge was tested with version 1.34.1.
+2. Save a claude-powerline config as `~/.copilot/claude-powerline.json`. Start from [`examples/claude-powerline.json`](examples/claude-powerline.json), which draws the panel above, or design one in Powerline Studio and use its **Download** button. Without this file you get claude-powerline's default look. To keep the config elsewhere, pass its path with `--config`.
+3. In `~/.copilot/settings.json`, set the `command` of `statusLine` to `copilot-powerline bridge`. To go back, set it to `copilot-powerline`.
+
+The bridge reads none of `~/.copilot/powerline.toml`, and it leaves the claude-powerline setup you may have for Claude Code alone.
+
+| claude-powerline segment | With the bridge |
+|---|---|
+| `directory`, `git`, `model`, `version`, `tmux`, `sessionId`, `env` | Work |
+| `context` | Works. Set `autocompactBuffer` to `0` to get the percentage Copilot CLI shows. |
+| `session` | Shows the cost only when `costSource` is `"official"`. Powerline Studio sets `"calculated"`, which shows `$0.00`. The token count stays at 0. |
+| `today`, `month` | Work, across all sessions, read from Copilot's local database. Days and months follow your local time, while `month_cost` follows UTC, so the two can differ around the 1st. Amounts are at list price, like the rest of `copilot-powerline`. claude-powerline adds a percentage of its own default budgets, $50 a day and $500 a month: set `amount` under `budget` to yours, or to `0` to hide it, as the example does. |
+| `metrics` | Shows durations and changed lines. The message count stays at 0 and the last response time is missing. |
+| `block`, `weekly`, `cacheTimer`, `thinking`, `agent`, `outputStyle` | Stay empty: Copilot CLI does not report them, or the bridge does not translate them yet |
+
+To show the prompt cache hit rate, add an `env` segment with `COPILOT_POWERLINE_CACHE_HIT_RATE` as its `variable`. The other segments of `copilot-powerline`, such as `cache_expiry`, `pr` or `fusion`, are not available.
+
+Known limits:
+
+- **Speed**: each refresh starts Node.js and takes about 100 ms, instead of less than 15 ms. A long history adds to that: about 200 ms with 140,000 recorded steps.
+- **Sidebar**: Copilot CLI does not tell a status line command how wide its area is, so a wide panel wraps while the sidebar is open. The example config stays within 64 columns to leave room for it on a terminal of 110 columns or more.
+
+- **Missing database**: `today` and `month` show `$0.00` until Copilot's local database can be read once. After that, they keep the last figures while it cannot be read.
+
+If the config cannot be read, or claude-powerline is missing or fails, the status line says why. For anything else, run the command by hand with a sample payload (see [Command Line Options](#command-line-options)) and look at its error output. `COPILOT_POWERLINE_LOG` has no effect with the bridge.
 
 ## Troubleshooting
 

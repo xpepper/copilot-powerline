@@ -1,0 +1,35 @@
+{
+  "theme": "nord",
+  "budget": {
+    "today": { "amount": 0 },
+    "month": { "amount": 0 }
+  },
+  "display": {
+    "style": "tui",
+    "lines": [
+      {
+        "segments": {
+          "context": { "enabled": true, "autocompactBuffer": 0 },
+          "session": { "enabled": true, "type": "cost", "costSource": "official" },
+          "today": { "enabled": true, "type": "cost" },
+          "month": { "enabled": true, "type": "cost" },
+          "env": { "enabled": true, "variable": "COPILOT_POWERLINE_CACHE_HIT_RATE", "prefix": "Cache" }
+        }
+      }
+    ],
+    "tui": {
+      "minWidth": 40,
+      "maxWidth": 64,
+      "widthReserve": 4,
+      "title": { "left": "{model}", "right": "{dir}" },
+      "footer": { "right": "{version}" },
+      "breakpoints": [
+        {
+          "minWidth": 0,
+          "areas": ["context context context", "---", "git git env", "session today month"],
+          "columns": ["1fr", "1fr", "1fr"]
+        }
+      ]
+    }
+  }
+}

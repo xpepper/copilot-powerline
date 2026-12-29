@@ -11,3 +11,13 @@
 7. **Segment Assembly**: Picks `segments` or `compact_segments` based on the display mode, then formats each through the segment dispatch `match` in [src/main.rs](../src/main.rs).
 8. **Rendering**: The `renderer` applies the configured style (`minimal`, `powerline`, `capsule`, `plain`) and theme ANSI colors.
 9. **Stdout Output**: Emits the single-line formatted status line to standard output.
+
+## claude-powerline bridge (experimental)
+
+`copilot-powerline bridge` replaces steps 2 to 9. It is an experiment, still being tested, that brings as much as possible of the look and feel of claude-powerline to Copilot CLI ([ADR 0002](adr/0002-experimental-claude-powerline-bridge.md)). `src/bridge.rs`:
+
+1. Rewrites the payload into the shape that Claude Code sends, and sets `COPILOT_POWERLINE_CACHE_HIT_RATE` for an `env` segment.
+2. Exports the usage of every Session, going back at least to the start of the month, from the session database, as one Claude Code transcript with an entry per quarter of an hour. claude-powerline adds up today's and this month's spend from it, in local time.
+3. Runs `claude-powerline` with its transcript and cache directories set to private ones under the user's cache directory, so it never reads or changes `~/.claude`. The cache directory is deleted whenever the exported usage changes, because claude-powerline never recounts a finished day once its total is saved.
+
+It starts a program on every Refresh, which the status line itself must not do, and it does not write the payload log.

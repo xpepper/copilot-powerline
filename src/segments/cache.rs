@@ -16,7 +16,8 @@ pub fn needs_snapshot(segments: &[String], config: &CacheConfig) -> bool {
     (config.show_trend || config.show_last_miss) && is_listed(segments, NAME)
 }
 
-fn hit_rate(cache_read: u64, input: u64) -> Option<f64> {
+/// The Cache Hit Rate as a percentage, `None` when nothing was sent yet.
+pub fn hit_rate(cache_read: u64, input: u64) -> Option<f64> {
     (input > 0).then(|| ((cache_read as f64 / input as f64) * 100.0).clamp(0.0, 100.0))
 }
 

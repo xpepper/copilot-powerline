@@ -3,6 +3,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 mod branch_size;
+mod bridge;
 mod cache_report;
 mod cache_trend;
 mod cli;
@@ -129,6 +130,13 @@ fn main() {
     }
 
     match cli.command {
+        Some(Command::Bridge { config }) => {
+            // Copilot CLI shows only stdout, so the reason goes there.
+            if let Err(reason) = bridge::run(config.as_deref(), &read_stdin()) {
+                println!("copilot-powerline bridge: {reason}");
+            }
+            return;
+        }
         Some(Command::Doctor { config }) => std::process::exit(doctor::run(config.as_deref())),
         Some(Command::Report(args)) => {
             let db_path = args
